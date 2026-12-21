@@ -1,6 +1,6 @@
 # Codex, logged in, on 32-bit Termux (unofficial alpha)
 
-**OpenAI Codex CLI 0.174.0-alpha.9 on 32-bit ARM Android, logged in to your own ChatGPT account.** No API key. Sign in with `codex login --device-auth` (details under Install).
+**OpenAI Codex CLI 0.179.0 on 32-bit ARM Android, logged in to your own ChatGPT account.** No API key. Sign in with `codex login --device-auth` (details under Install).
 
 This is a community build for `armv7-linux-androideabi`. OpenAI did not make it and does not support it. "OpenAI", "ChatGPT" and "Codex" are OpenAI's marks.
 
@@ -26,7 +26,7 @@ The package:
 
 ```sh
 pkg update
-apt install ./codex-termux-armv7_0.174.0-alpha.9-2_arm.deb
+apt install ./codex-termux-armv7_0.179.0-1_arm.deb
 ```
 
 Remove it with `pkg uninstall codex-termux-armv7`.
@@ -34,8 +34,8 @@ Remove it with `pkg uninstall codex-termux-armv7`.
 Or the tarball:
 
 ```sh
-tar -xzf codex-termux-armv7-0.174.0-alpha.9-2-arm.tar.gz
-sh codex-termux-armv7-0.174.0-alpha.9-2/install.sh
+tar -xzf codex-termux-armv7-0.179.0-1-arm.tar.gz
+sh codex-termux-armv7-0.179.0-1/install.sh
 ```
 
 The installer renames an existing `codex` before copying this one into place. Use one method, not both.

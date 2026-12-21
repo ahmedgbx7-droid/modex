@@ -5,8 +5,8 @@ the packages and already holds the stripped `codex`, /work holds the prepared tr
 """
 import hashlib, json, os, pathlib, re, shutil, subprocess, tarfile
 
-VERSION = "0.174.0-alpha.9"
-REVISION = "3"
+VERSION = "0.179.0"
+REVISION = "1"
 NAME = "codex-termux-armv7"
 PREFIX = "data/data/com.termux/files/usr"
 REPO_URL = "https://github.com/tdotlab/codex-logged-in-armv7"

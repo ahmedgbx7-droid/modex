@@ -2,7 +2,7 @@
 # Prepare a clean release tree: upstream tag, source patches, fresh Cargo home,
 # dependency patches. /in is this repository (read-only), /work the build volume.
 set -eu
-TAG=rust-v0.174.0-alpha.9
+TAG=rust-v0.179.0
 R=/work/release
 P=/in/patches
 export CARGO_HOME=$R/cargo RUSTUP_TOOLCHAIN=1.100.0
@@ -12,7 +12,7 @@ cd $R
 cd codex
 git log -1 --format='source %H %cI %s'
 git checkout --quiet -- . && git clean -fdq
-for n in 01:1 02:2 03:2 06:2 07:2 08:2 09:2 10:2 11:1 12:1 13:1 14:1; do
+for n in 01:1 02:2 03:2 06:2 07:2 08:2 09:2 10:2 11:1 13:1; do
     f=$(ls $P/${n%:*}-*.patch)
     tr -d '\r' < "$f" | git apply -p${n#*:} -
     echo "applied $(basename "$f")"

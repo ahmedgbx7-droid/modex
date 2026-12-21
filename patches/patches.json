@@ -10,7 +10,5 @@
   {"patch": "09-android-updates.patch", "root": "checkout", "strip": 2, "change": "disable the update check"},
   {"patch": "10-android-approvals.patch", "root": "checkout", "strip": 2, "change": "ask, instead of refusing, in folders that are not projects"},
   {"patch": "11-hooks-review-dismissal.patch", "root": "checkout", "strip": 1, "change": "remember a dismissed hooks review until a hook changes; disabled hooks never prompt"},
-  {"patch": "12-android-frame-rate.patch", "root": "checkout", "strip": 1, "change": "cap TUI redraws at 30 fps on Android"},
-  {"patch": "13-android-log-level.patch", "root": "checkout", "strip": 1, "change": "diagnostic database stops at INFO on Android"},
-  {"patch": "14-notify-on-process-exit.patch", "root": "checkout", "strip": 1, "change": "tell the model when a background command exits (off by default)"}
+  {"patch": "13-android-log-level.patch", "root": "checkout", "strip": 1, "change": "diagnostic database stops at INFO on Android"}
 ]
