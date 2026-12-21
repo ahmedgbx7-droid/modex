@@ -14,8 +14,8 @@ env:
   # Inputs BUILD.md names: NDK r27d and the 32-bit Termux openssl package (OpenSSL 3.6.5).
   NDK_VERSION: 27.3.13750724
   NDK_URL: https://dl.google.com/android/repository/android-ndk-r27d-linux.zip
-  OPENSSL_DEB: pool/main/o/openssl/openssl_1:3.6.5_arm.deb
-  OPENSSL_SHA256: 4271df34c1cad73da0143b6d9013df4b80a4f6fc4d8a107f4069ef864606e0a9
+  OPENSSL_DEB: pool/main/o/openssl3/openssl3_3.6.5_arm.deb
+  OPENSSL_SHA256: 21cc46f39704d2bcaf80f2a3640273e9ceb2b43af21854915fe60555cd40b880
 
 jobs:
   build:
@@ -52,7 +52,12 @@ jobs:
           echo "$OPENSSL_SHA256  /mnt/openssl.deb" | sha256sum -c
           dpkg-deb -x /mnt/openssl.deb /mnt/openssl
           mkdir -p /mnt/work/termux-openssl
-          cp -a /mnt/openssl/data/data/com.termux/files/usr/include /mnt/openssl/data/data/com.termux/files/usr/lib /mnt/work/termux-openssl/
+          u=/mnt/openssl/data/data/com.termux/files/usr
+          cp -a $u/include/openssl-3 /mnt/work/termux-openssl/include
+          mkdir -p /mnt/work/termux-openssl/lib
+          cp -a $u/lib/libssl.so.3 $u/lib/libcrypto.so.3 /mnt/work/termux-openssl/lib/
+          ln -s libssl.so.3 /mnt/work/termux-openssl/lib/libssl.so
+          ln -s libcrypto.so.3 /mnt/work/termux-openssl/lib/libcrypto.so
 
       - name: Build image
         run: docker build -q -t codex-armv7-build build
