@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512" role="img" aria-label="Modex logo">
+  <rect width="512" height="512" fill="#4B2E83"/>
+  <!-- extension tabs -->
+  <rect x="350" y="120" width="72" height="56" rx="12" fill="#D97757"/>
+  <rect x="350" y="200" width="72" height="56" rx="12" fill="#2E9E4F"/>
+  <rect x="350" y="280" width="72" height="56" rx="12" fill="#E9B949"/>
+  <!-- page block -->
+  <rect x="120" y="92" width="272" height="344" rx="22" fill="#D9D2C3"/>
+  <!-- cover -->
+  <rect x="112" y="72" width="268" height="340" rx="24" fill="#FAF9F5"/>
+  <!-- spine -->
+  <path d="M160 72 V412" stroke="#D9D2C3" stroke-width="12"/>
+  <!-- terminal prompt -->
+  <path d="M206 196 L262 242 L206 288" fill="none" stroke="#141413" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M280 296 H334" stroke="#141413" stroke-width="28" stroke-linecap="round"/>
+</svg>
