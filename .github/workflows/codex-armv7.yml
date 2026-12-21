@@ -68,9 +68,18 @@ jobs:
             -v "$NDK_DIR:/work/android-ndk-r27d:ro" codex-armv7-build sh /in/build/fetch.sh
 
       - name: Compile
+        shell: bash
         run: |
+          set -o pipefail
           docker run --rm -v "$PWD:/in:ro" -v /mnt/out:/out -v /mnt/work:/work \
-            -v "$NDK_DIR:/work/android-ndk-r27d:ro" -e JOBS="$(nproc)" codex-armv7-build sh /in/build/build.sh
+            -v "$NDK_DIR:/work/android-ndk-r27d:ro" -e JOBS="$(nproc)" codex-armv7-build sh /in/build/build.sh 2>&1 | tee /mnt/build.log
+
+      - name: Report compile errors
+        if: failure()
+        run: |
+          [ -f /mnt/build.log ] || exit 0
+          msg=$( { grep -E -A14 '^error' /mnt/build.log || tail -n 40 /mnt/build.log; } | head -c 3500 | sed 's/%/%25/g' | sed ':a;N;$!ba;s/\n/%0A/g')
+          echo "::error title=compile::$msg"
 
       - name: Package
         run: |
