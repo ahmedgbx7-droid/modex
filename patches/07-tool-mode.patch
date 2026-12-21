@@ -1,0 +1,16 @@
+--- a/source/codex-rs/core/src/tools/mod.rs
++++ b/source/codex-rs/core/src/tools/mod.rs
+@@ -80,8 +80,12 @@
+ 
+ pub(crate) fn effective_tool_mode(turn_context: &TurnContext, model_info: &ModelInfo) -> ToolMode {
+     let requested_tool_mode = requested_tool_mode(turn_context, model_info);
++    // Android builds may ship without `codex-code-mode-host`, so fall back to
++    // direct tools there even for models that ask for code mode only.
++    let can_fall_back = requested_tool_mode == ToolMode::CodeMode
++        || (cfg!(target_os = "android") && requested_tool_mode == ToolMode::CodeModeOnly);
+     if !turn_context.code_mode_available
+-        && requested_tool_mode == ToolMode::CodeMode
++        && can_fall_back
+         && !turn_context.config.code_mode.disable_in_process_fallback
+     {
+         ToolMode::Direct

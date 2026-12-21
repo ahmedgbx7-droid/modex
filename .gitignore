@@ -1,0 +1,9 @@
+*.tar
+*.tar.gz
+*.zip
+/target/
+/cargo-home/
+*.exe
+.env
+/out/
+*.deb

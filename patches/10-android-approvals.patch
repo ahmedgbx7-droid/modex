@@ -1,0 +1,19 @@
+diff --git a/source/codex-rs/tui/src/projectless.rs b/source/codex-rs/tui/src/projectless.rs
+index cf08162..aaacd38 100644
+--- a/source/codex-rs/tui/src/projectless.rs
++++ b/source/codex-rs/tui/src/projectless.rs
+@@ -28,9 +28,11 @@ pub(crate) fn apply_defaults(
+ ) -> AppliedDefaults {
+     let defaults = &response.config;
+     let effective = config.config_layer_stack.effective_config();
+-    if response.layers.as_ref().is_none_or(|layers| layers.iter().any(|layer| {
+-        layer["name"]["type"] == "project"
+-    }))
++    // Android has no sandbox to contain commands that run without asking.
++    if cfg!(target_os = "android")
++        || response.layers.as_ref().is_none_or(|layers| layers.iter().any(|layer| {
++            layer["name"]["type"] == "project"
++        }))
+         || app_server.uses_remote_workspace()
+         || defaults.sandbox_mode.is_some()
+         || defaults.sandbox_workspace_write.is_some()

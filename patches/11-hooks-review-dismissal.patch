@@ -1,0 +1,233 @@
+diff --git a/codex-rs/tui/src/app/working_directory.rs b/codex-rs/tui/src/app/working_directory.rs
+index c326cf5..373a962 100644
+--- a/codex-rs/tui/src/app/working_directory.rs
++++ b/codex-rs/tui/src/app/working_directory.rs
+@@ -669,7 +669,7 @@ impl App {
+         if !self.config.bypass_hook_trust {
+             let load_review = crate::startup_hooks_review::load_startup_hooks_review_entry;
+             let hooks = load_review(app_server.request_handle(), cwd).await;
+-            if hooks.hooks.iter().any(crate::hooks_rpc::hook_needs_review) {
++            if crate::startup_hooks_review::hooks_need_prompt(&self.config.codex_home, &hooks) {
+                 self.chat_widget.open_hooks_browser(hooks);
+             }
+         }
+diff --git a/codex-rs/tui/src/startup_hooks_review.rs b/codex-rs/tui/src/startup_hooks_review.rs
+index 42cf227..3c60e6a 100644
+--- a/codex-rs/tui/src/startup_hooks_review.rs
++++ b/codex-rs/tui/src/startup_hooks_review.rs
+@@ -34,7 +34,10 @@ use crate::render::renderable::Renderable;
+ use crate::tui::Tui;
+ use crate::tui::TuiEvent;
+ use codex_app_server_client::AppServerRequestHandle;
++use codex_app_server_protocol::HookMetadata;
+ use codex_app_server_protocol::HooksListEntry;
++use std::collections::BTreeMap;
++use std::path::Path;
+ use std::path::PathBuf;
+ 
+ pub(crate) enum StartupHooksReviewOutcome {
+@@ -47,6 +50,54 @@ enum StartupHooksReviewSelection {
+     ReviewHooks,
+     TrustAllAndContinue,
+     ContinueWithoutTrusting,
++    /// Cancelled: continue, but ask again next start.
++    Skip,
++}
++
++/// Hooks the user chose "Continue without trusting" for, by key, at the hash they had then.
++/// Without this the prompt returns on every start, because declining saves nothing.
++const DISMISSED_HOOKS_FILE: &str = "hooks_review_dismissed.json";
++
++#[derive(Default, serde::Serialize, serde::Deserialize)]
++struct DismissedHooks {
++    hooks: BTreeMap<String, String>,
++}
++
++fn load_dismissed_hooks(codex_home: &Path) -> BTreeMap<String, String> {
++    std::fs::read(codex_home.join(DISMISSED_HOOKS_FILE))
++        .ok()
++        .and_then(|bytes| serde_json::from_slice::<DismissedHooks>(&bytes).ok())
++        .map(|dismissed| dismissed.hooks)
++        .unwrap_or_default()
++}
++
++fn record_dismissed_hooks(codex_home: &Path, entry: &HooksListEntry) {
++    let mut hooks = load_dismissed_hooks(codex_home);
++    for hook in entry.hooks.iter().filter(|hook| hook_is_reviewable(hook)) {
++        hooks.insert(hook.key.clone(), hook.current_hash.clone());
++    }
++    let result = serde_json::to_vec_pretty(&DismissedHooks { hooks })
++        .map_err(std::io::Error::other)
++        .and_then(|bytes| std::fs::write(codex_home.join(DISMISSED_HOOKS_FILE), bytes));
++    if let Err(err) = result {
++        tracing::warn!("failed to record dismissed hook review: {err}");
++    }
++}
++
++/// A disabled hook cannot run, so it is not worth a prompt.
++fn hook_is_reviewable(hook: &HookMetadata) -> bool {
++    hook.enabled && hook_needs_review(hook)
++}
++
++fn hooks_awaiting_review(entry: &HooksListEntry, dismissed: &BTreeMap<String, String>) -> bool {
++    entry.hooks.iter().any(|hook| {
++        hook_is_reviewable(hook) && dismissed.get(&hook.key) != Some(&hook.current_hash)
++    })
++}
++
++/// Whether any enabled hook is new or changed since it was last trusted or dismissed.
++pub(crate) fn hooks_need_prompt(codex_home: &Path, entry: &HooksListEntry) -> bool {
++    hooks_awaiting_review(entry, &load_dismissed_hooks(codex_home))
+ }
+ 
+ pub(crate) async fn load_startup_hooks_review_entry(
+@@ -74,7 +125,8 @@ pub(crate) async fn maybe_run_startup_hooks_review(
+     bypass_hook_trust: bool,
+     entry: HooksListEntry,
+ ) -> Result<StartupHooksReviewOutcome> {
+-    if !review_is_needed(bypass_hook_trust, &entry) {
++    let dismissed = load_dismissed_hooks(&config.codex_home);
++    if !review_is_needed(bypass_hook_trust, &entry, &dismissed) {
+         return Ok(StartupHooksReviewOutcome::Continue);
+     }
+ 
+@@ -143,6 +195,10 @@ async fn run_startup_hooks_review_app(
+                         return Ok(StartupHooksReviewOutcome::OpenHooksBrowser(entry));
+                     }
+                     StartupHooksReviewSelection::ContinueWithoutTrusting => {
++                        record_dismissed_hooks(&config.codex_home, &entry);
++                        return Ok(StartupHooksReviewOutcome::Continue);
++                    }
++                    StartupHooksReviewSelection::Skip => {
+                         return Ok(StartupHooksReviewOutcome::Continue);
+                     }
+                     StartupHooksReviewSelection::TrustAllAndContinue => {
+@@ -159,7 +215,7 @@ async fn run_startup_hooks_review_app(
+                             entry
+                                 .hooks
+                                 .iter()
+-                                .filter(|hook| hook_needs_review(hook))
++                                .filter(|hook| hook_is_reviewable(hook))
+                                 .map(|hook| HookTrustUpdate {
+                                     key: hook.key.clone(),
+                                     current_hash: hook.current_hash.clone(),
+@@ -203,7 +259,8 @@ fn selected_choice(view: &mut ListSelectionView) -> Option<StartupHooksReviewSel
+     match view.take_last_selected_index() {
+         Some(0) => Some(StartupHooksReviewSelection::ReviewHooks),
+         Some(1) => Some(StartupHooksReviewSelection::TrustAllAndContinue),
+-        Some(2) | None => Some(StartupHooksReviewSelection::ContinueWithoutTrusting),
++        Some(2) => Some(StartupHooksReviewSelection::ContinueWithoutTrusting),
++        None => Some(StartupHooksReviewSelection::Skip),
+         Some(_) => None,
+     }
+ }
+@@ -284,12 +341,16 @@ fn review_needed_count(entry: &HooksListEntry) -> usize {
+     entry
+         .hooks
+         .iter()
+-        .filter(|hook| hook_needs_review(hook))
++        .filter(|hook| hook_is_reviewable(hook))
+         .count()
+ }
+ 
+-fn review_is_needed(bypass_hook_trust: bool, entry: &HooksListEntry) -> bool {
+-    !bypass_hook_trust && review_needed_count(entry) > 0
++fn review_is_needed(
++    bypass_hook_trust: bool,
++    entry: &HooksListEntry,
++    dismissed: &BTreeMap<String, String>,
++) -> bool {
++    !bypass_hook_trust && hooks_awaiting_review(entry, dismissed)
+ }
+ 
+ fn selection_item(name: &str, is_disabled: bool) -> SelectionItem {
+@@ -335,6 +396,8 @@ impl WidgetRef for &StandaloneSelectionView<'_> {
+ #[cfg(test)]
+ mod tests {
+     use super::StartupHooksReviewSelection;
++    use super::hooks_need_prompt;
++    use super::record_dismissed_hooks;
+     use super::review_is_needed;
+     use super::selected_choice;
+     use super::selection_view;
+@@ -378,7 +441,7 @@ mod tests {
+             plugin_id: None,
+             environment_id: None,
+             display_order: 0,
+-            enabled: false,
++            enabled: true,
+             current_hash: format!("sha256:{key}"),
+             trust_status,
+         }
+@@ -422,12 +485,69 @@ mod tests {
+ 
+     #[test]
+     fn bypass_hook_trust_suppresses_startup_review() {
+-        assert!(!review_is_needed(/*bypass_hook_trust*/ true, &entry()));
++        assert!(!review_is_needed(
++            /*bypass_hook_trust*/ true,
++            &entry(),
++            &Default::default()
++        ));
+     }
+ 
+     #[test]
+     fn untrusted_hooks_need_review_without_bypass() {
+-        assert!(review_is_needed(/*bypass_hook_trust*/ false, &entry()));
++        assert!(review_is_needed(
++            /*bypass_hook_trust*/ false,
++            &entry(),
++            &Default::default()
++        ));
++    }
++
++    #[test]
++    fn disabled_hooks_do_not_need_review() {
++        let mut entry = entry();
++        for hook in &mut entry.hooks {
++            hook.enabled = false;
++        }
++        assert!(!review_is_needed(
++            /*bypass_hook_trust*/ false,
++            &entry,
++            &Default::default()
++        ));
++    }
++
++    #[test]
++    fn dismissed_hooks_stay_quiet_until_they_change() {
++        let codex_home = tempfile::tempdir().unwrap();
++        let mut entry = entry();
++        assert!(hooks_need_prompt(codex_home.path(), &entry));
++
++        record_dismissed_hooks(codex_home.path(), &entry);
++        assert!(!hooks_need_prompt(codex_home.path(), &entry));
++
++        entry.hooks[1].current_hash = "sha256:edited".to_string();
++        assert!(hooks_need_prompt(codex_home.path(), &entry));
++
++        entry.hooks[1].current_hash = "sha256:path:changed".to_string();
++        entry
++            .hooks
++            .push(hook("path:added", HookTrustStatus::Untrusted));
++        assert!(hooks_need_prompt(codex_home.path(), &entry));
++    }
++
++    #[test]
++    fn cancel_skips_without_dismissing() {
++        let (tx_raw, _rx) = unbounded_channel::<AppEvent>();
++        let mut view = selection_view(
++            &entry(),
++            /*trust_all_error*/ None,
++            /*trusting_all*/ false,
++            AppEventSender::new(tx_raw),
++            &RuntimeKeymap::defaults(),
++        );
++        view.handle_key_event(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE));
++        assert_eq!(
++            selected_choice(&mut view),
++            Some(StartupHooksReviewSelection::Skip)
++        );
+     }
+ 
+     #[test]

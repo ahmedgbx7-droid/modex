@@ -1,0 +1,108 @@
+# Cross-compiles the armv7 Codex release (build/, patches/) on a GitHub-hosted runner, the
+# same steps as BUILD.md, and publishes the .deb, tarball and stripped binary as a
+# prerelease named ci-codex-<version>-<revision>-<commit>. Nothing here is tested on a device.
+name: Codex armv7
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - patches/**
+      - build/**
+      - .github/workflows/codex-armv7.yml
+
+env:
+  # Inputs BUILD.md names: NDK r27d and the 32-bit Termux openssl package (OpenSSL 3.6.5).
+  NDK_VERSION: 27.3.13750724
+  NDK_URL: https://dl.google.com/android/repository/android-ndk-r27d-linux.zip
+  OPENSSL_DEB: pool/main/o/openssl/openssl_1:3.6.5_arm.deb
+  OPENSSL_SHA256: 4271df34c1cad73da0143b6d9013df4b80a4f6fc4d8a107f4069ef864606e0a9
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 350
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Disk and swap
+        run: |
+          # The final link of codex is large; extra swap keeps a 16 GB runner out of the OOM killer.
+          sudo fallocate -l 16G /mnt/extra.swap && sudo chmod 600 /mnt/extra.swap
+          sudo mkswap /mnt/extra.swap >/dev/null && sudo swapon /mnt/extra.swap
+          sudo mkdir -p /mnt/work /mnt/out && sudo chown "$USER" /mnt /mnt/work /mnt/out
+          free -g; df -h / /mnt; nproc
+
+      - name: NDK r27d
+        run: |
+          ndk=/usr/local/lib/android/sdk/ndk/$NDK_VERSION
+          if ! grep -qs "Pkg.Revision = $NDK_VERSION" "$ndk/source.properties"; then
+            curl -fsSLo /mnt/ndk.zip "$NDK_URL"
+            unzip -q /mnt/ndk.zip -d /mnt && rm /mnt/ndk.zip
+            ndk=/mnt/android-ndk-r27d
+          fi
+          grep "Pkg.Revision" "$ndk/source.properties"
+          echo "NDK_DIR=$ndk" >> "$GITHUB_ENV"
+
+      - name: Termux openssl
+        run: |
+          curl -fsSLo /mnt/openssl.deb "https://packages.termux.dev/apt/termux-main/$OPENSSL_DEB" || {
+            echo "::error::could not download $OPENSSL_DEB; if Termux has moved on, pin the current one"; exit 1; }
+          echo "$OPENSSL_SHA256  /mnt/openssl.deb" | sha256sum -c
+          dpkg-deb -x /mnt/openssl.deb /mnt/openssl
+          mkdir -p /mnt/work/termux-openssl
+          cp -a /mnt/openssl/data/data/com.termux/files/usr/include /mnt/openssl/data/data/com.termux/files/usr/lib /mnt/work/termux-openssl/
+
+      - name: Build image
+        run: docker build -q -t codex-armv7-build build
+
+      - name: Fetch and patch
+        run: |
+          docker run --rm -v "$PWD:/in:ro" -v /mnt/out:/out -v /mnt/work:/work \
+            -v "$NDK_DIR:/work/android-ndk-r27d:ro" codex-armv7-build sh /in/build/fetch.sh
+
+      - name: Compile
+        run: |
+          docker run --rm -v "$PWD:/in:ro" -v /mnt/out:/out -v /mnt/work:/work \
+            -v "$NDK_DIR:/work/android-ndk-r27d:ro" -e JOBS="$(nproc)" codex-armv7-build sh /in/build/build.sh
+
+      - name: Package
+        run: |
+          docker run --rm -v "$PWD:/in:ro" -v /mnt/out:/out -v /mnt/work:/work \
+            -v "$NDK_DIR:/work/android-ndk-r27d:ro" codex-armv7-build python /in/build/package.py
+          sudo chown -R "$USER" /mnt/out
+          ls -l /mnt/out
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: codex-armv7
+          path: |
+            /mnt/out/*.deb
+            /mnt/out/*.tar.gz
+            /mnt/out/codex
+            /mnt/out/SHA256SUMS
+            /mnt/out/Cargo.lock.release
+
+      - name: Prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' build/package.py)
+          revision=$(sed -n 's/^REVISION = "\(.*\)"$/\1/p' build/package.py)
+          tag=ci-codex-$version-$revision-${GITHUB_SHA::7}
+          cat > notes.md <<NOTES
+          Automated build of revision $revision from ${GITHUB_SHA}, made by the Codex armv7
+          workflow. **Not tested on a device**; the tested release is the one the README names.
+
+          Run: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID}
+
+          \`\`\`
+          $(cat /mnt/out/SHA256SUMS)
+          \`\`\`
+          NOTES
+          gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
+          gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" \
+            --title "CI build $version revision $revision (${GITHUB_SHA::7}, untested)" \
+            --notes-file notes.md /mnt/out/*.deb /mnt/out/*.tar.gz /mnt/out/codex /mnt/out/SHA256SUMS

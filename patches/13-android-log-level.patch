@@ -1,0 +1,71 @@
+diff --git a/codex-rs/state/src/log_db.rs b/codex-rs/state/src/log_db.rs
+index ef03ad8..b05b7a9 100644
+--- a/codex-rs/state/src/log_db.rs
++++ b/codex-rs/state/src/log_db.rs
+@@ -59,8 +59,19 @@ const LOG_FLUSH_INTERVAL: Duration = Duration::from_secs(10);
+ const SQLX_LOG_TARGETS: [&str; 3] = ["sqlx", "sqlx_core", "sqlx_sqlite"];
+ 
+ pub fn default_filter() -> Targets {
++    filter_for(cfg!(target_os = "android"))
++}
++
++/// On Android the database stops at INFO. On a 32-bit phone TRACE and DEBUG were about 78% of
++/// rows, each one a SQLite write (openai/codex#29674); `/feedback` logs get thinner.
++fn filter_for(android: bool) -> Targets {
++    let (default, debug) = if android {
++        (LevelFilter::INFO, LevelFilter::INFO)
++    } else {
++        (LevelFilter::TRACE, LevelFilter::DEBUG)
++    };
+     Targets::new()
+-        .with_default(LevelFilter::TRACE)
++        .with_default(default)
+         .with_target("h2", LevelFilter::WARN)
+         .with_target("hyper_util", LevelFilter::WARN)
+         .with_target("log", LevelFilter::OFF)
+@@ -76,17 +87,17 @@ pub fn default_filter() -> Targets {
+         .with_target("rmcp", LevelFilter::INFO)
+         .with_target("tokio::", LevelFilter::INFO)
+         .with_target("runtime::", LevelFilter::INFO)
+-        .with_target("tokio_graceful::guard", LevelFilter::DEBUG)
+-        .with_target("tokio_graceful::trigger", LevelFilter::DEBUG)
++        .with_target("tokio_graceful::guard", debug)
++        .with_target("tokio_graceful::trigger", debug)
+         .with_target("codex_api::responses_websocket_timing", LevelFilter::OFF)
+         .with_target("codex_core::post_sampling_token_estimate", LevelFilter::OFF)
+         // Full model request bodies and streamed response payloads overwhelm the
+         // SQLite log database, but remain available to explicit TRACE subscribers.
+-        .with_target("codex_http_client::transport", LevelFilter::DEBUG)
+-        .with_target("codex_api::sse", LevelFilter::DEBUG)
++        .with_target("codex_http_client::transport", debug)
++        .with_target("codex_api::sse", debug)
+         // Per-chunk streaming traces otherwise flood the bounded SQLite log queue.
+-        .with_target("codex_tui::streaming::controller", LevelFilter::DEBUG)
+-        .with_target("codex_tui::streaming::table_holdback", LevelFilter::DEBUG)
++        .with_target("codex_tui::streaming::controller", debug)
++        .with_target("codex_tui::streaming::table_holdback", debug)
+ }
+ 
+ #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+@@ -630,6 +641,21 @@ mod failure_tests;
+ 
+ #[cfg(test)]
+ mod tests {
++    #[test]
++    fn android_filter_stops_at_info() {
++        use tracing::Level;
++
++        let android = super::filter_for(/*android*/ true);
++        assert!(android.would_enable("codex_core::session", &Level::INFO));
++        assert!(!android.would_enable("codex_core::session", &Level::DEBUG));
++        assert!(!android.would_enable("codex_api::sse", &Level::DEBUG));
++
++        let desktop = super::filter_for(/*android*/ false);
++        assert!(desktop.would_enable("codex_core::session", &Level::TRACE));
++        assert!(desktop.would_enable("codex_api::sse", &Level::DEBUG));
++        assert!(!desktop.would_enable("codex_api::sse", &Level::TRACE));
++    }
++
+     use std::io;
+     use std::sync::Arc;
+     use std::sync::Mutex;

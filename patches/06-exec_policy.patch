@@ -1,0 +1,31 @@
+--- a/source/codex-rs/core/src/exec_policy.rs
++++ b/source/codex-rs/core/src/exec_policy.rs
+@@ -880,12 +880,12 @@
+         command_origin: _,
+     } = context;
+     let file_system_sandbox_policy = permission_profile.file_system_sandbox_policy();
+-    // When the Windows sandbox backend is disabled, managed filesystem
+-    // restrictions are only a policy shape; there is no platform sandbox to
+-    // enforce the boundary. Keep that legacy case conservative while still
+-    // relying on the real Windows sandbox when it is enabled.
+-    let windows_managed_fs_restrictions_without_sandbox_backend = cfg!(windows)
+-        && windows_sandbox_level == WindowsSandboxLevel::Disabled
++    // Android has no platform sandbox, and neither does Windows with its sandbox
++    // backend disabled. There, managed filesystem restrictions are only a policy
++    // shape with nothing to enforce the boundary. Keep both cases conservative
++    // while still relying on a real sandbox where one exists.
++    let managed_fs_restrictions_without_sandbox_backend = (cfg!(target_os = "android")
++        || (cfg!(windows) && windows_sandbox_level == WindowsSandboxLevel::Disabled))
+         && profile_has_managed_filesystem_restrictions(permission_profile);
+ 
+     // If the command is flagged as dangerous or we have no sandbox protection,
+@@ -894,8 +894,7 @@
+     // We prefer to prompt the user rather than outright forbid the command,
+     // but if the user has explicitly disabled prompts, we must
+     // forbid the command.
+-    if dangerous_command_match.is_some() || windows_managed_fs_restrictions_without_sandbox_backend
+-    {
++    if dangerous_command_match.is_some() || managed_fs_restrictions_without_sandbox_backend {
+         return match approval_policy {
+             AskForApproval::Never => Decision::Forbidden,
+             AskForApproval::OnRequest

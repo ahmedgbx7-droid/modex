@@ -1,0 +1,45 @@
+diff --git a/codex-rs/tui/src/app.rs b/codex-rs/tui/src/app.rs
+index fa3895b..29ecc04 100644
+--- a/codex-rs/tui/src/app.rs
++++ b/codex-rs/tui/src/app.rs
+@@ -492,7 +492,9 @@ impl AutoReviewMode {
+ ///
+ /// Smooth-mode streaming drains one line per tick, so this interval controls
+ /// perceived typing speed for non-backlogged output.
+-const COMMIT_ANIMATION_TICK: Duration = tui::TARGET_FRAME_INTERVAL;
++/// Fixed at 120 Hz rather than the frame interval, so a lower frame cap (Android) draws
++/// several lines per frame instead of slowing the stream.
++const COMMIT_ANIMATION_TICK: Duration = Duration::from_nanos(8_333_334);
+ 
+ #[derive(Debug, Clone)]
+ pub struct AppExitInfo {
+diff --git a/codex-rs/tui/src/tui/frame_rate_limiter.rs b/codex-rs/tui/src/tui/frame_rate_limiter.rs
+index 6f4ad8e..2bca220 100644
+--- a/codex-rs/tui/src/tui/frame_rate_limiter.rs
++++ b/codex-rs/tui/src/tui/frame_rate_limiter.rs
+@@ -1,7 +1,8 @@
+ //! Limits how frequently frame draw notifications may be emitted.
+ //!
+ //! Widgets sometimes call `FrameRequester::schedule_frame()` more frequently than a user can
+-//! perceive. This limiter clamps draw notifications to a maximum of 120 FPS to avoid wasted work.
++//! perceive. This limiter clamps draw notifications to a maximum of 120 FPS (30 FPS on Android)
++//! to avoid wasted work.
+ //!
+ //! This is intentionally a small, pure helper so it can be unit-tested in isolation and used by
+ //! the async frame scheduler without adding complexity to the app/event loop.
+@@ -9,8 +10,13 @@
+ use std::time::Duration;
+ use std::time::Instant;
+ 
+-/// A 120 FPS minimum frame interval (≈8.33ms).
+-pub(super) const MIN_FRAME_INTERVAL: Duration = Duration::from_nanos(8_333_334);
++/// A 120 FPS minimum frame interval (≈8.33ms), or 30 FPS (≈33.3ms) on Android, where a phone
++/// running a terminal emulator spends far more per redraw than a desktop does.
++pub(super) const MIN_FRAME_INTERVAL: Duration = if cfg!(target_os = "android") {
++    Duration::from_nanos(33_333_334)
++} else {
++    Duration::from_nanos(8_333_334)
++};
+ 
+ /// Remembers the most recent emitted draw, allowing deadlines to be clamped forward.
+ #[derive(Debug, Default)]
