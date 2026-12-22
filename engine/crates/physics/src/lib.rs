@@ -236,12 +236,14 @@ mod tests {
     fn free_fall_and_static() {
         let mut world = PhysicsWorld::new(PhysicsConfig::default());
         world.add_body(ball(1.0));
-        world.add_body(ball(0.0));
+        let mut fixed = ball(0.0);
+        fixed.transform.position.x = 10.0;
+        world.add_body(fixed);
         for _ in 0..60 {
             world.step_fixed();
         }
         assert!((world.bodies[0].velocity.y + 9.81).abs() < 0.01);
-        assert_eq!(world.bodies[1].transform.position, Vec3::ZERO);
+        assert_eq!(world.bodies[1].transform.position, Vec3::new(10.0, 0.0, 0.0));
     }
 
     #[test]
