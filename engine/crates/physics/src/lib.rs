@@ -1,4 +1,7 @@
+mod collision;
 mod math;
+
+pub use collision::{broadphase, collide, Contact, Shape};
 
 pub use math::{cross, Quat};
 
@@ -12,6 +15,7 @@ pub struct RigidBody {
     pub acceleration: Vec3,
     pub inverse_mass: f32,
     pub radius: f32,
+    pub shape: Shape,
     pub orientation: Quat,
     pub angular_velocity: Vec3,
     /// Diagonal of the inverse inertia tensor in body space.
@@ -36,6 +40,7 @@ impl RigidBody {
             acceleration: Vec3::ZERO,
             inverse_mass,
             radius,
+            shape: Shape::Sphere,
             orientation: Quat::IDENTITY,
             angular_velocity: Vec3::ZERO,
             inverse_inertia: Vec3::new(ii, ii, ii),
@@ -44,6 +49,19 @@ impl RigidBody {
             linear_damping: 0.0,
             angular_damping: 0.0,
         }
+    }
+
+    /// A static half-space below `dot(normal, p) == offset`.
+    pub fn plane(entity: EntityId, normal: Vec3, offset: f32) -> Self {
+        let mut body = Self::dynamic(entity, Transform::identity(), 0.0, 0.0);
+        body.shape = Shape::Plane { normal: normal.normalized(), offset };
+        body
+    }
+
+    /// Turn the body into a box with these half extents.
+    pub fn set_box(&mut self, half: Vec3) {
+        self.shape = Shape::Box { half };
+        self.set_box_inertia(half);
     }
 
     /// Use the inertia of a solid box with these half extents.
@@ -133,6 +151,15 @@ impl PhysicsWorld {
 
     pub fn add_body(&mut self, body: RigidBody) {
         self.bodies.push(body);
+    }
+
+    /// Contacts between the bodies at their current poses.
+    pub fn contacts(&self) -> Vec<Contact> {
+        let mut out = Vec::new();
+        for (i, j) in broadphase(&self.bodies) {
+            collide(&self.bodies, i, j, &mut out);
+        }
+        out
     }
 
     /// Run as many fixed steps as `elapsed` allows and return the count.
