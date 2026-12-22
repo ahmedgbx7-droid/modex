@@ -1,5 +1,6 @@
 mod collision;
 mod math;
+mod solver;
 
 pub use collision::{broadphase, collide, Contact, Shape};
 
@@ -25,6 +26,12 @@ pub struct RigidBody {
     pub torque: Vec3,
     pub linear_damping: f32,
     pub angular_damping: f32,
+    /// 0 = no bounce, 1 = elastic. A pair uses the larger value.
+    pub restitution: f32,
+    /// Coulomb coefficient. A pair uses the geometric mean.
+    pub friction: f32,
+    pub asleep: bool,
+    pub sleep_time: f32,
 }
 
 impl RigidBody {
@@ -48,6 +55,10 @@ impl RigidBody {
             torque: Vec3::ZERO,
             linear_damping: 0.0,
             angular_damping: 0.0,
+            restitution: 0.0,
+            friction: 0.5,
+            asleep: false,
+            sleep_time: 0.0,
         }
     }
 
@@ -86,7 +97,14 @@ impl RigidBody {
         self.orientation.rotate(Vec3::new(l.x * i.x, l.y * i.y, l.z * i.z))
     }
 
+    /// Call after moving a sleeping body by hand.
+    pub fn wake(&mut self) {
+        self.asleep = false;
+        self.sleep_time = 0.0;
+    }
+
     pub fn apply_force_at(&mut self, force: Vec3, point: Vec3) {
+        self.wake();
         self.force += force;
         self.torque += cross(point - self.transform.position, force);
     }
@@ -95,28 +113,34 @@ impl RigidBody {
         if self.is_static() {
             return;
         }
+        self.wake();
         self.velocity += impulse * self.inverse_mass;
         let angular = cross(point - self.transform.position, impulse);
         self.angular_velocity += self.apply_inverse_inertia(angular);
     }
 
     /// Semi-implicit Euler. The gyroscopic term is ignored.
-    fn integrate(&mut self, gravity: Vec3, dt: f32) {
-        if !self.is_static() {
+    fn integrate_velocity(&mut self, gravity: Vec3, dt: f32) {
+        if !self.is_static() && !self.asleep {
             let a = gravity + self.acceleration + self.force * self.inverse_mass;
             self.velocity += a * dt;
             self.velocity = self.velocity * (1.0 / (1.0 + self.linear_damping * dt));
             self.angular_velocity += self.apply_inverse_inertia(self.torque) * dt;
             self.angular_velocity =
                 self.angular_velocity * (1.0 / (1.0 + self.angular_damping * dt));
+        }
+        self.force = Vec3::ZERO;
+        self.torque = Vec3::ZERO;
+    }
+
+    fn integrate_position(&mut self, dt: f32) {
+        if !self.is_static() && !self.asleep {
             self.transform.position += self.velocity * dt;
             if self.angular_velocity != Vec3::ZERO {
                 self.orientation = self.orientation.integrate(self.angular_velocity, dt);
                 self.transform.rotation = self.orientation.to_euler();
             }
         }
-        self.force = Vec3::ZERO;
-        self.torque = Vec3::ZERO;
     }
 }
 
@@ -126,6 +150,8 @@ pub struct PhysicsConfig {
     pub fixed_dt: f32,
     /// Cap per `advance` so a long frame cannot stall the game.
     pub max_substeps: u32,
+    /// Solver passes per step; more gives stiffer stacks.
+    pub iterations: u32,
 }
 
 impl Default for PhysicsConfig {
@@ -134,6 +160,7 @@ impl Default for PhysicsConfig {
             gravity: Vec3::new(0.0, -9.81, 0.0),
             fixed_dt: 1.0 / 60.0,
             max_substeps: 8,
+            iterations: 12,
         }
     }
 }
@@ -142,11 +169,12 @@ pub struct PhysicsWorld {
     pub config: PhysicsConfig,
     pub bodies: Vec<RigidBody>,
     accumulator: f32,
+    cache: Vec<solver::Cached>,
 }
 
 impl PhysicsWorld {
     pub fn new(config: PhysicsConfig) -> Self {
-        Self { config, bodies: Vec::new(), accumulator: 0.0 }
+        Self { config, bodies: Vec::new(), accumulator: 0.0, cache: Vec::new() }
     }
 
     pub fn add_body(&mut self, body: RigidBody) {
@@ -183,9 +211,16 @@ impl PhysicsWorld {
 
     pub fn step_fixed(&mut self) {
         let (gravity, dt) = (self.config.gravity, self.config.fixed_dt);
+        let contacts = self.contacts();
+        solver::update_sleep(&mut self.bodies, &contacts);
         for body in &mut self.bodies {
-            body.integrate(gravity, dt);
+            body.integrate_velocity(gravity, dt);
         }
+        solver::solve(&mut self.bodies, &contacts, &mut self.cache, dt, self.config.iterations);
+        for body in &mut self.bodies {
+            body.integrate_position(dt);
+        }
+        solver::update_timers(&mut self.bodies, dt);
     }
 }
 
