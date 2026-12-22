@@ -1,0 +1,1784 @@
+diff --git a/codex-rs/cli/Cargo.toml b/codex-rs/cli/Cargo.toml
+index 7f208bd..65988e5 100644
+--- a/codex-rs/cli/Cargo.toml
++++ b/codex-rs/cli/Cargo.toml
+@@ -59,6 +59,7 @@ codex-git-attribution = { workspace = true }
+ codex-git-utils = { workspace = true }
+ codex-install-context = { workspace = true }
+ codex-login = { workspace = true }
++codex-modex = { workspace = true }
+ codex-memories-write = { workspace = true }
+ codex-mcp = { workspace = true }
+ codex-model-provider = { workspace = true }
+diff --git a/codex-rs/cli/src/main.rs b/codex-rs/cli/src/main.rs
+index 9651ecf..f36100d 100644
+--- a/codex-rs/cli/src/main.rs
++++ b/codex-rs/cli/src/main.rs
+@@ -107,20 +107,21 @@ use codex_protocol::auth::AuthMode;
+ use codex_protocol::protocol::AskForApproval;
+ use codex_protocol::user_input::UserInput;
+ 
+-/// Codex CLI
++/// Modex
+ ///
+ /// If no subcommand is specified, options will be forwarded to the interactive CLI.
+ #[derive(Debug, Parser)]
+ #[clap(
+     author,
+-    version,
++    name = "modex",
++    version = codex_modex::MODEX_VERSION,
+     // If a sub‑command is given, ignore requirements of the default args.
+     subcommand_negates_reqs = true,
+     // The executable is sometimes invoked via a platform‑specific name like
+     // `codex-x86_64-unknown-linux-musl`, but the help output should always use
+     // the generic `codex` command name that users run.
+-    bin_name = "codex",
+-    override_usage = "codex [OPTIONS] [PROMPT]\n       codex [OPTIONS] <COMMAND> [ARGS]"
++    bin_name = "modex",
++    override_usage = "modex [OPTIONS] [PROMPT]\n       modex [OPTIONS] <COMMAND> [ARGS]"
+ )]
+ struct MultitoolCli {
+     #[clap(flatten)]
+@@ -522,13 +523,13 @@ struct LoginCommand {
+ 
+     #[arg(
+         long = "with-api-key",
+-        help = "Read the API key from stdin (e.g. `printenv OPENAI_API_KEY | codex login --with-api-key`)"
++        help = "Read the API key from stdin (e.g. `printenv OPENAI_API_KEY | modex login --with-api-key`)"
+     )]
+     with_api_key: bool,
+ 
+     #[arg(
+         long = "with-access-token",
+-        help = "Read the access token from stdin (e.g. `printenv CODEX_ACCESS_TOKEN | codex login --with-access-token`)"
++        help = "Read the access token from stdin (e.g. `printenv CODEX_ACCESS_TOKEN | modex login --with-access-token`)"
+     )]
+     with_access_token: bool,
+ 
+@@ -799,7 +800,7 @@ fn run_update_action(
+ ) -> anyhow::Result<()> {
+     if let UpdateAction::Daemon(source) = action {
+         let executable = cli_executable
+-            .ok_or_else(|| anyhow::anyhow!("Cannot locate the launching Codex CLI"))?;
++            .ok_or_else(|| anyhow::anyhow!("Cannot locate the launching Modex CLI"))?;
+         println!("Updating the local background server...");
+         let status = std::process::Command::new(executable)
+             .args(source.command_args())
+@@ -809,12 +810,12 @@ fn run_update_action(
+             status.success(),
+             "Daemon update failed with status {status}"
+         );
+-        println!("Relaunch Codex to reconnect.");
++        println!("Relaunch Modex to reconnect.");
+         return Ok(());
+     }
+     println!();
+     let cmd_str = action.command_str();
+-    println!("Updating Codex via `{cmd_str}`...");
++    println!("Updating Modex via `{cmd_str}`...");
+     let status = {
+         #[cfg(windows)]
+         {
+@@ -858,7 +859,7 @@ fn run_update_action(
+     if !status.success() {
+         anyhow::bail!("`{cmd_str}` failed with status {status}");
+     }
+-    println!("\n🎉 Update ran successfully! Please restart Codex.");
++    println!("\n🎉 Update ran successfully! Please restart Modex.");
+     Ok(())
+ }
+ 
+@@ -884,7 +885,7 @@ async fn run_update_command(root_config_overrides: &CliConfigOverrides) -> anyho
+     {
+         let _ = root_config_overrides;
+         anyhow::bail!(
+-            "`codex update` is not available in debug builds. Install a release build of Codex to use this command."
++            "`modex update` is not available in debug builds. Install a release build of Modex to use this command."
+         );
+     }
+ 
+@@ -892,7 +893,7 @@ async fn run_update_command(root_config_overrides: &CliConfigOverrides) -> anyho
+     {
+         let Some(action) = codex_tui::get_update_action() else {
+             anyhow::bail!(
+-                "Could not detect the Codex installation method. Please update manually: https://developers.openai.com/codex/cli/"
++                "Could not detect the Modex installation method. Please update manually: https://developers.openai.com/codex/cli/"
+             );
+         };
+         update_cli_and_daemon(action, root_config_overrides).await
+@@ -943,7 +944,7 @@ async fn update_cli_and_daemon(
+         Ok(())
+     }
+     .await
+-    .context("CLI update succeeded, but the background server update failed. Run `codex app-server daemon update` or use `/daemon` in Codex to retry. If the server failed to restart, run `codex app-server daemon start`.")
++    .context("CLI update succeeded, but the background server update failed. Run `modex app-server daemon update` or use `/daemon` in Modex to retry. If the server failed to restart, run `modex app-server daemon start`.")
+ }
+ 
+ fn run_execpolicycheck(cmd: ExecPolicyCheckCommand) -> anyhow::Result<()> {
+@@ -1183,7 +1184,7 @@ async fn dispatch_cli(
+         && let Some(command_endpoint) = &options.remote
+         && root_endpoint != command_endpoint
+     {
+-        anyhow::bail!("`codex {command}` received conflicting remote server endpoints");
++        anyhow::bail!("`modex {command}` received conflicting remote server endpoints");
+     }
+     let root_remote = agents_options
+         .and_then(|options| options.remote.remote.clone())
+@@ -1220,7 +1221,7 @@ async fn dispatch_cli(
+             );
+             if open_agents_overview {
+                 if interactive.prompt.is_some() || !interactive.images.is_empty() {
+-                    anyhow::bail!("`codex agents` does not accept an initial prompt or images");
++                    anyhow::bail!("`modex agents` does not accept an initial prompt or images");
+                 }
+                 if root_remote.is_some()
+                     && (interactive.oss
+@@ -1238,7 +1239,7 @@ async fn dispatch_cli(
+                             }))
+                 {
+                     anyhow::bail!(
+-                        "`codex agents` cannot apply local provider or additional-directory overrides to a remote server"
++                        "`modex agents` cannot apply local provider or additional-directory overrides to a remote server"
+                     );
+                 }
+                 interactive.agents_overview = true;
+@@ -1294,7 +1295,7 @@ async fn dispatch_cli(
+                 && let Some(exec_endpoint) = &exec_cli.remote
+                 && root_endpoint != exec_endpoint
+             {
+-                anyhow::bail!("`codex exec` received conflicting remote server endpoints");
++                anyhow::bail!("`modex exec` received conflicting remote server endpoints");
+             }
+             exec_cli.remote = exec_cli.remote.or(root_remote);
+             exec_cli.remote_auth_token_env = exec_cli
+@@ -1398,7 +1399,7 @@ async fn dispatch_cli(
+             if subcommand.is_some() {
+                 anyhow::ensure!(
+                     server_startup == codex_utils_cli::ServerStartupOptions::default(),
+-                    "server startup flags require a direct `codex app-server` launch. For a managed daemon, set these options in config.toml."
++                    "server startup flags require a direct `modex app-server` launch. For a managed daemon, set these options in config.toml."
+                 );
+             }
+             let legacy_option_warnings = server_startup.apply(&mut root_config_overrides);
+@@ -1842,7 +1843,7 @@ async fn dispatch_cli(
+                         .await;
+                     } else if login_cli.api_key.is_some() {
+                         eprintln!(
+-                            "The --api-key flag is no longer supported. Pipe the key instead, e.g. `printenv OPENAI_API_KEY | codex login --with-api-key`."
++                            "The --api-key flag is no longer supported. Pipe the key instead, e.g. `printenv OPENAI_API_KEY | modex login --with-api-key`."
+                         );
+                         std::process::exit(1);
+                     } else if login_cli.with_api_key {
+@@ -1959,7 +1960,7 @@ async fn dispatch_cli(
+             #[cfg(not(any(target_os = "macos", target_os = "linux", target_os = "windows")))]
+             {
+                 let _ = loader_overrides;
+-                anyhow::bail!("`codex sandbox` is not supported on this operating system");
++                anyhow::bail!("`modex sandbox` is not supported on this operating system");
+             }
+         }
+         Some(Subcommand::Debug(DebugCommand { subcommand })) => match subcommand {
+@@ -2119,7 +2120,7 @@ fn profile_v2_for_subcommand<'a>(
+             subcommand: DebugSubcommand::PromptInput(_),
+         }) => Ok(Some(profile_v2)),
+         _ => anyhow::bail!(
+-            "--profile only applies to runtime commands, `codex mcp`, and `codex migrate-nfs-db`: `codex`, `codex exec`, `codex review`, `codex resume`, `codex queue`, `codex archive`, `codex delete`, `codex unarchive`, `codex fork`, `codex mcp`, `codex migrate-nfs-db`, `codex sandbox`, and `codex debug prompt-input`."
++            "--profile only applies to runtime commands, `modex mcp`, and `modex migrate-nfs-db`: `modex`, `modex exec`, `modex review`, `modex resume`, `modex queue`, `modex archive`, `modex delete`, `modex unarchive`, `modex fork`, `modex mcp`, `modex migrate-nfs-db`, `modex sandbox`, and `modex debug prompt-input`."
+         ),
+     }
+ }
+@@ -2404,12 +2405,12 @@ fn reject_remote_mode_for_subcommand(
+ ) -> anyhow::Result<()> {
+     if let Some(remote) = remote {
+         anyhow::bail!(
+-            "`--remote {remote}` is only supported for interactive TUI commands, not `codex {subcommand}`"
++            "`--remote {remote}` is only supported for interactive TUI commands, not `modex {subcommand}`"
+         );
+     }
+     if remote_auth_token_env.is_some() {
+         anyhow::bail!(
+-            "`--remote-auth-token-env` is only supported for interactive TUI commands, not `codex {subcommand}`"
++            "`--remote-auth-token-env` is only supported for interactive TUI commands, not `modex {subcommand}`"
+         );
+     }
+     Ok(())
+@@ -2439,12 +2440,12 @@ fn reject_unsupported_worktree_for_subcommand(
+         None => Ok(()),
+         Some(Subcommand::Fork(command)) if command.session_id.is_some() && !command.last => Ok(()),
+         Some(Subcommand::Fork(_)) => {
+-            anyhow::bail!("`codex fork --worktree` requires an explicit session ID")
++            anyhow::bail!("`modex fork --worktree` requires an explicit session ID")
+         }
+         Some(Subcommand::Exec(command)) => match &command.command {
+             None | Some(ExecCommand::Fork(_)) => Ok(()),
+             Some(ExecCommand::Resume(_)) => anyhow::bail!(
+-                "`--worktree` cannot resume an existing session; use `codex exec fork --worktree`"
++                "`--worktree` cannot resume an existing session; use `modex exec fork --worktree`"
+             ),
+             Some(ExecCommand::Review(_)) => {
+                 anyhow::bail!("`--worktree` is not supported for code review")
+@@ -2452,7 +2453,7 @@ fn reject_unsupported_worktree_for_subcommand(
+         },
+         _ => {
+             anyhow::bail!(
+-                "`--worktree` supports new interactive sessions, `codex fork`, `codex exec`, and `codex exec fork`"
++                "`--worktree` supports new interactive sessions, `modex fork`, `modex exec`, and `modex exec fork`"
+             )
+         }
+     }
+@@ -2545,7 +2546,7 @@ fn reject_strict_config_for_unsupported_subcommand(
+     subcommand: &str,
+ ) -> anyhow::Result<()> {
+     if strict_config {
+-        anyhow::bail!("`--strict-config` is not supported for `codex {subcommand}`");
++        anyhow::bail!("`--strict-config` is not supported for `modex {subcommand}`");
+     }
+     Ok(())
+ }
+@@ -2631,7 +2632,7 @@ async fn run_interactive_tui(
+             )));
+         }
+ 
+-        eprintln!("WARNING: {reason}. Codex's interactive TUI may not work in this terminal.");
++        eprintln!("WARNING: {reason}. Modex's interactive TUI may not work in this terminal.");
+         if !confirm("Continue anyway? [y/N]: ")? {
+             return Ok(AppExitInfo::fatal(format!(
+                 "Refusing to start the interactive TUI because {reason}. Run in a supported terminal or unset TERM."
+@@ -2714,7 +2715,7 @@ where
+             Err(backup_err) => {
+                 local_state_db::print_diagnostic_guidance(startup_error);
+                 return Ok(AppExitInfo::fatal(format!(
+-                    "failed to move damaged Codex local database files into a backup folder automatically: {backup_err}"
++                    "failed to move damaged Modex local database files into a backup folder automatically: {backup_err}"
+                 )));
+             }
+         }
+@@ -2888,7 +2889,7 @@ fn merge_interactive_cli_flags(interactive: &mut TuiCli, mut subcommand_cli: Tui
+ 
+ fn print_completion(cmd: CompletionCommand) {
+     let mut app = MultitoolCli::command();
+-    let name = "codex";
++    let name = "modex";
+     generate(cmd.shell, &mut app, name, &mut std::io::stdout());
+ }
+ 
+diff --git a/codex-rs/tui/assets/tooltips.txt b/codex-rs/tui/assets/tooltips.txt
+index c11fa1a..a16f463 100644
+--- a/codex-rs/tui/assets/tooltips.txt
++++ b/codex-rs/tui/assets/tooltips.txt
+@@ -4,9 +4,9 @@
+ Start a fresh idea with `/new`. Your existing session will be saved.
+ Use `/feedback` to collect and (optionally) send logs to OpenAI when something looks off.
+ Switch models or reasoning efforts with `/model`.
+-Use `/permissions` to control when Codex asks for confirmation.
++Use `/permissions` to control when Modex asks for confirmation.
+ Run `/review` to get a code review of your current changes.
+-Use `/skills` to list available skills or ask Codex to use one.
++Use `/skills` to list available skills or ask Modex to use one.
+ Type `$` to mention a skill inline.
+ Type `@` to mention a skill, plugin, or other artifact inline.
+ Use `/status` to see the current model, approvals, token usage, and more.
+@@ -18,18 +18,18 @@ Use `/init` to create an `AGENTS.md` with project-specific guidance.
+ Use `/mcp` to list configured Model Context Protocol tools.
+ Use `/rename <name>` to rename your thread for easy finding later.
+ Use `/rename` with no arguments to get a suggested name for the current thread.
+-Run `codex mcp add openaiDeveloperDocs --url https://developers.openai.com/mcp` to enable the OpenAI documentation MCP in Codex.
+-Visit the [OpenAI Developer Community](https://community.openai.com/c/codex/37) to share ideas with other Codex users.
++Run `modex mcp add openaiDeveloperDocs --url https://developers.openai.com/mcp` to enable the OpenAI documentation MCP in Modex.
++Visit the [OpenAI Developer Community](https://community.openai.com/c/codex/37) to share ideas with other Modex users.
+ In a local conversation, you can run shell commands by starting your turn with `!` (e.g. `!ls`).
+ Start a message with `/` to autocomplete slash commands.
+ In the main chat, type `Esc Esc` from an empty, idle composer to browse and edit your past turns.
+-Codex supports key chords. When you see a keybind with a space like `a b`, it means press and release `a`, then press and release `b`.
++Modex supports key chords. When you see a keybind with a space like `a b`, it means press and release `a`, then press and release `b`.
+ The leader key is {key:global.leader}. Press it to begin common key chords.
+-You can submit a turn while Codex is working to steer its behavior.
+-Press {key:composer.queue} to queue a message while Codex is working. It will be sent when Codex finishes its turn.
++You can submit a turn while Modex is working to steer its behavior.
++Press {key:composer.queue} to queue a message while Modex is working. It will be sent when Modex finishes its turn.
+ Use `/keymap` to configure keyboard shortcuts.
+ Paste an image with `ctrl+v` to attach it to your message.
+-You can get straight to your list of agents from a shell with `codex agents`.
++You can get straight to your list of agents from a shell with `modex agents`.
+ Press {key:global.copy} to copy the latest agent response as Markdown.
+ Use `/copy` to copy a recent turn, blockquote, or code block to your clipboard.
+ Use `/vim` to toggle Vim editing.
+@@ -37,10 +37,10 @@ Moving from another tool? Use `/import` to bring over your setup, project, and r
+ Use `/hooks` to view and manage lifecycle hooks.
+ Use `/archive` to archive the current session.
+ When worktree support is available, use `/worktree` to start or continue a conversation in a separate Git worktree.
+-Use `codex --worktree` to start a thread in a worktree directly from the shell.
++Use `modex --worktree` to start a thread in a worktree directly from the shell.
+ Coming back to a conversation? Use `/recap` to summarize it.
+ When voice is available, use `/voice` to start or stop a voice conversation.
+-When voice is available, use `/voice settings` to choose which voice Codex uses in voice mode.
++When voice is available, use `/voice settings` to choose which voice Modex uses in voice mode.
+ When goals are enabled, use `/goal` to set or inspect the objective for a long-running task.
+ Use `/agents` to open the agent command center.
+ Use {key:global.open_agents} to open the agent command center.
+diff --git a/codex-rs/tui/src/app/agents_overview_new.rs b/codex-rs/tui/src/app/agents_overview_new.rs
+index 241f2b0..c1de429 100644
+--- a/codex-rs/tui/src/app/agents_overview_new.rs
++++ b/codex-rs/tui/src/app/agents_overview_new.rs
+@@ -204,10 +204,10 @@ impl App {
+                     );
+                     if !matches!(self.app_server_target, AppServerTarget::Embedded) {
+                         message.push_str(
+-                            " If the server restarts, Codex will reconnect automatically.",
++                            " If the server restarts, Modex will reconnect automatically.",
+                         );
+                     }
+-                    (Some("Codex's background server is shutting down"), message)
++                    (Some("Modex's background server is shutting down"), message)
+                 } else {
+                     (None, format!("Failed to start session: {error}"))
+                 };
+diff --git a/codex-rs/tui/src/app/background_requests.rs b/codex-rs/tui/src/app/background_requests.rs
+index 111b673..3d49130 100644
+--- a/codex-rs/tui/src/app/background_requests.rs
++++ b/codex-rs/tui/src/app/background_requests.rs
+@@ -1314,13 +1314,13 @@ fn plugin_remote_section_error_next_step(label: &str, err: &str) -> &'static str
+         || err.contains("plugin sharing is not enabled")
+         || err.contains("feature disabled")
+     {
+-        "Ask a workspace admin to enable Codex plugins or plugin sharing"
++        "Ask a workspace admin to enable Modex plugins or plugin sharing"
+     } else if err.contains("workspace") && (err.contains("access") || err.contains("mismatch")) {
+         "Switch to the matching workspace or ask the sharer for access"
+     } else if err.contains("not found") || err.contains("status 404") {
+         "Check that you are signed in to the correct workspace and still have access"
+     } else if err.contains("old build") || err.contains("update codex") || err.contains("stale") {
+-        "Update Codex, then try opening the shared plugin again"
++        "Update Modex, then try opening the shared plugin again"
+     } else if err.contains("service unavailable")
+         || err.contains("temporarily unavailable")
+         || err.contains("status 503")
+@@ -1342,7 +1342,7 @@ fn plugin_sharing_disabled_remote_section_error() -> PluginRemoteSectionError {
+     PluginRemoteSectionError {
+         section_id: "shared-with-me".to_string(),
+         label: "Shared with me".to_string(),
+-        message: "Enable plugin sharing for this Codex session to load shared plugins".to_string(),
++        message: "Enable plugin sharing for this Modex session to load shared plugins".to_string(),
+     }
+ }
+ 
+diff --git a/codex-rs/tui/src/app/cloud_rows.rs b/codex-rs/tui/src/app/cloud_rows.rs
+index 568341b..35de3be 100644
+--- a/codex-rs/tui/src/app/cloud_rows.rs
++++ b/codex-rs/tui/src/app/cloud_rows.rs
+@@ -81,7 +81,7 @@ impl CloudRows {
+ 
+     fn check_access(&mut self, owner: BackendId) -> Result<(), &'static str> {
+         if self.sign_in_required {
+-            return Err("Cloud sign-in changed. Sign in again and reopen Codex.");
++            return Err("Cloud sign-in changed. Sign in again and reopen Modex.");
+         }
+         let handle = self.handle.as_ref();
+         if handle.is_some_and(CloudRequestHandle::model_catalog_is_current) {
+@@ -89,7 +89,7 @@ impl CloudRows {
+         }
+         self.reset();
+         self.owner = Some(owner);
+-        Err("Cloud connection changed. Reopen Codex to continue.")
++        Err("Cloud connection changed. Reopen Modex to continue.")
+     }
+ 
+     pub(super) fn contains(&self, key: ThreadKey) -> bool {
+diff --git a/codex-rs/tui/src/app/cloud_rows/selection.rs b/codex-rs/tui/src/app/cloud_rows/selection.rs
+index 2f52094..fa47c8d 100644
+--- a/codex-rs/tui/src/app/cloud_rows/selection.rs
++++ b/codex-rs/tui/src/app/cloud_rows/selection.rs
+@@ -132,7 +132,7 @@ impl App {
+         let rows = &mut self.agents_overview.cloud_rows;
+         if saved && !matches!(&rows.handle, Some(h) if Box::pin(verify(h)).await) {
+             rows.reset();
+-            self.add_session_picker_error("Check your Cloud sign-in and reopen Codex.".into());
++            self.add_session_picker_error("Check your Cloud sign-in and reopen Modex.".into());
+             return Ok(());
+         }
+         let login = Arc::downgrade(&rows.login);
+@@ -295,7 +295,7 @@ impl App {
+             // Don't offer unarchive against an unverified account.
+             self.chat_widget.cloud_task_login = std::sync::Weak::new();
+             self.chat_widget.fail_cloud_connection();
+-            self.add_session_picker_error("Check your Cloud sign-in and reopen Codex.".into());
++            self.add_session_picker_error("Check your Cloud sign-in and reopen Modex.".into());
+         }
+         self.finish_thread_input_drain(tui, ThreadTransition::DiscardTypeahead);
+     }
+diff --git a/codex-rs/tui/src/app/config_panel.rs b/codex-rs/tui/src/app/config_panel.rs
+index 01e728e..d3b650b 100644
+--- a/codex-rs/tui/src/app/config_panel.rs
++++ b/codex-rs/tui/src/app/config_panel.rs
+@@ -286,7 +286,7 @@ impl App {
+             return;
+         }
+         self.config_notification_test_pending = None;
+-        let notice = if !tui.notify_test("Codex notification test") {
++        let notice = if !tui.notify_test("Modex notification test") {
+             "Could not send test · check terminal connection"
+         } else if tui.is_terminal_focused()
+             && let Some(notice) =
+diff --git a/codex-rs/tui/src/app/config_persistence.rs b/codex-rs/tui/src/app/config_persistence.rs
+index b0bc96e..6b1b9e4 100644
+--- a/codex-rs/tui/src/app/config_persistence.rs
++++ b/codex-rs/tui/src/app/config_persistence.rs
+@@ -546,7 +546,7 @@ impl App {
+                     "failed to refresh effective config after an overridden write"
+                 );
+                 self.chat_widget.add_error_message(format!(
+-                    "{setting} were saved, but Codex could not refresh the effective config: {err}"
++                    "{setting} were saved, but Modex could not refresh the effective config: {err}"
+                 ));
+                 None
+             }
+diff --git a/codex-rs/tui/src/app/daemon_menu.rs b/codex-rs/tui/src/app/daemon_menu.rs
+index ea8dd1d..c429305 100644
+--- a/codex-rs/tui/src/app/daemon_menu.rs
++++ b/codex-rs/tui/src/app/daemon_menu.rs
+@@ -63,7 +63,7 @@ impl App {
+                 "Manage this server on its host. Local daemon updates are unavailable for remote connections.",
+             )
+         } else if self.daemon_cli_executable.is_none() {
+-            Some("Run the Codex CLI to manage the daemon from this menu.")
++            Some("Run the Modex CLI to manage the daemon from this menu.")
+         } else {
+             None
+         };
+@@ -121,7 +121,7 @@ impl App {
+                 .as_ref()
+                 .filter(|connection| connection.is_local_daemon && !connection.is_managed_daemon)
+                 .map(|_| {
+-                    "Codex hasn't verified it manages this server. Restart it where it was started."
++                    "Modex hasn't verified it manages this server. Restart it where it was started."
+                         .to_string()
+                 }),
+             actions: vec![Box::new(|tx| tx.send(AppEvent::ConfirmDaemonRestart))],
+@@ -149,7 +149,7 @@ impl App {
+             header: Box::new(DaemonMenuHeader(vec![
+                 Line::from("Restart background server?".bold()),
+                 Line::from("Active or queued work in other chats may be interrupted."),
+-                Line::from("Codex will reconnect automatically."),
++                Line::from("Modex will reconnect automatically."),
+             ])),
+             items: vec![
+                 SelectionItem {
+@@ -189,7 +189,7 @@ impl App {
+             }
+         };
+         explanation.push_str("\nThis may restart the daemon and interrupt active or queued work.\nCodex exits to update in this terminal. Relaunch it afterward.");
+-        let mut header = vec![Line::from("Update daemon and exit Codex?".bold())];
++        let mut header = vec![Line::from("Update daemon and exit Modex?".bold())];
+         header.extend(explanation.lines().map(|line| Line::from(line.to_owned())));
+         self.chat_widget.show_selection_view(SelectionViewParams {
+             header: Box::new(DaemonMenuHeader(header)),
+diff --git a/codex-rs/tui/src/app/dots/mod.rs b/codex-rs/tui/src/app/dots/mod.rs
+index 6918111..0108873 100644
+--- a/codex-rs/tui/src/app/dots/mod.rs
++++ b/codex-rs/tui/src/app/dots/mod.rs
+@@ -190,7 +190,7 @@ impl App {
+             AppServerTarget::Embedded | AppServerTarget::LocalDaemon { .. }
+         ) {
+             self.chat_widget
+-                .add_error_message("Dot conversations require a local Codex session.".into());
++                .add_error_message("Dot conversations require a local Modex session.".into());
+             return;
+         }
+         let source = self.current_displayed_thread_id();
+diff --git a/codex-rs/tui/src/app/event_dispatch.rs b/codex-rs/tui/src/app/event_dispatch.rs
+index 5234c60..4ab98a7 100644
+--- a/codex-rs/tui/src/app/event_dispatch.rs
++++ b/codex-rs/tui/src/app/event_dispatch.rs
+@@ -1401,7 +1401,7 @@ impl App {
+                     subtitle: Some("Quitting this TUI will stop its running sessions.".into()),
+                     items: vec![
+                         SelectionItem {
+-                            name: "Stay in Codex".into(),
++                            name: "Stay in Modex".into(),
+                             dismiss_on_select: true,
+                             ..Default::default()
+                         },
+@@ -3279,7 +3279,7 @@ impl App {
+                                     Line::from(vec!["• ".dim(), "Sandbox ready".into()]),
+                                     Line::from(vec![
+                                         "  ".into(),
+-                                        "Codex can now safely edit files and execute commands in your computer"
++                                        "Modex can now safely edit files and execute commands in your computer"
+                                             .dark_gray(),
+                                     ]),
+                                 ]);
+diff --git a/codex-rs/tui/src/app/exit_summary.rs b/codex-rs/tui/src/app/exit_summary.rs
+index 10f40e9..d16959a 100644
+--- a/codex-rs/tui/src/app/exit_summary.rs
++++ b/codex-rs/tui/src/app/exit_summary.rs
+@@ -242,12 +242,12 @@ impl AppExitInfo {
+             lines.push("To continue this session, run:".to_string());
+             lines.push(format!(
+                 "  {}",
+-                color_command(format!("codex resume {}", thread.thread_id)),
++                color_command(format!("modex resume {}", thread.thread_id)),
+             ));
+             if let Some(thread_name) = thread.thread_name.filter(|name| !name.is_empty()) {
+                 lines.push(format!(
+                     "Or run {} and select {}.",
+-                    color_command("codex resume --all".to_string()),
++                    color_command("modex resume --all".to_string()),
+                     color_command(thread_name),
+                 ));
+             }
+diff --git a/codex-rs/tui/src/app/feedback_upload.rs b/codex-rs/tui/src/app/feedback_upload.rs
+index a848f00..b35b7fe 100644
+--- a/codex-rs/tui/src/app/feedback_upload.rs
++++ b/codex-rs/tui/src/app/feedback_upload.rs
+@@ -108,7 +108,7 @@ async fn save_feedback_zip(
+     params: FeedbackUploadParams,
+ ) -> Result<FeedbackReceipt> {
+     let home = codex_home
+-        .ok_or_else(|| eyre!("The app server did not report its Codex home directory"))?;
++        .ok_or_else(|| eyre!("The app server did not report its Modex home directory"))?;
+     let directory = home.join(FEEDBACK_DIR);
+     fs.fs_create_directory_all_path(&directory)
+         .await
+@@ -131,7 +131,7 @@ async fn save_feedback_zip(
+             TypedRequestError::Server { source, .. }
+                 if is_method_unsupported(source, "feedback/save") =>
+             {
+-                eyre!("Update the Codex server to save a feedback ZIP")
++                eyre!("Update the Modex server to save a feedback ZIP")
+             }
+             _ => color_eyre::Report::from(err),
+         })?;
+diff --git a/codex-rs/tui/src/app/input.rs b/codex-rs/tui/src/app/input.rs
+index ad5349b..0a23a41 100644
+--- a/codex-rs/tui/src/app/input.rs
++++ b/codex-rs/tui/src/app/input.rs
+@@ -515,7 +515,7 @@ impl App {
+             Err(external_editor::EditorError::MissingEditor) => {
+                 self.chat_widget
+                     .add_to_history(history_cell::new_error_event(
+-                    "Cannot open external editor: set $VISUAL or $EDITOR before starting Codex."
++                    "Cannot open external editor: set $VISUAL or $EDITOR before starting Modex."
+                         .to_string(),
+                 ));
+                 self.reset_external_editor_state(tui);
+@@ -870,17 +870,17 @@ impl App {
+                     items: [
+                         (
+                             "Cancel task",
+-                            "Stop the current task and stay in Codex",
++                            "Stop the current task and stay in Modex",
+                             RunningTaskExitAction::CancelTask,
+                         ),
+                         (
+                             "Run in background",
+-                            "Exit Codex and leave the task running",
++                            "Exit Modex and leave the task running",
+                             RunningTaskExitAction::RunInBackground,
+                         ),
+                         (
+                             "Exit",
+-                            "Stop the current task and exit Codex",
++                            "Stop the current task and exit Modex",
+                             RunningTaskExitAction::Exit,
+                         ),
+                     ]
+diff --git a/codex-rs/tui/src/app/managed_worktree_creation.rs b/codex-rs/tui/src/app/managed_worktree_creation.rs
+index d8eaacd..6d4ca75 100644
+--- a/codex-rs/tui/src/app/managed_worktree_creation.rs
++++ b/codex-rs/tui/src/app/managed_worktree_creation.rs
+@@ -26,9 +26,9 @@ pub(super) fn background_terminals_blocker(
+                             || source.message.contains("unknown method"))) =>
+         {
+             Some(if features.enabled(Feature::DaemonUpdates) {
+-                "The local Codex service cannot check background terminals. Run `codex app-server daemon update`, then restart Codex."
++                "The local Modex service cannot check background terminals. Run `modex app-server daemon update`, then restart Modex."
+             } else {
+-                "The local Codex service cannot check background terminals. Contact your administrator to update it."
++                "The local Modex service cannot check background terminals. Contact your administrator to update it."
+             })
+         }
+         _ => Some("Active background terminals block /cd."),
+@@ -285,7 +285,7 @@ impl App {
+             Ok(_) => {
+                 return self.retained_worktree_error(
+                     &checkout,
+-                    "The new worktree is not trusted; run Codex there.",
++                    "The new worktree is not trusted; run Modex there.",
+                 );
+             }
+             Err(error) => {
+diff --git a/codex-rs/tui/src/app/platform_actions.rs b/codex-rs/tui/src/app/platform_actions.rs
+index 0be58d3..212c955 100644
+--- a/codex-rs/tui/src/app/platform_actions.rs
++++ b/codex-rs/tui/src/app/platform_actions.rs
+@@ -171,7 +171,7 @@ impl App {
+         if self.windows_sandbox.pending_setup.is_some() {
+             if self.windows_sandbox.setup_started_at.is_none() {
+                 self.chat_widget.add_info_message(
+-                    "Windows sandbox setup is still running. Restart Codex to retry.".to_string(),
++                    "Windows sandbox setup is still running. Restart Modex to retry.".to_string(),
+                     /*hint*/ None,
+                 );
+             }
+@@ -227,7 +227,7 @@ impl App {
+             })) => {}
+             Err(_) => {
+                 self.chat_widget.add_error_message(
+-                    "Windows sandbox setup request timed out. Waiting for completion; restart Codex if it does not finish."
++                    "Windows sandbox setup request timed out. Waiting for completion; restart Modex if it does not finish."
+                         .to_string(),
+                 );
+             }
+diff --git a/codex-rs/tui/src/app/reconnect.rs b/codex-rs/tui/src/app/reconnect.rs
+index ff6f2a1..7778473 100644
+--- a/codex-rs/tui/src/app/reconnect.rs
++++ b/codex-rs/tui/src/app/reconnect.rs
+@@ -53,7 +53,7 @@ pub(super) async fn reconnect(
+     presentation: ReconnectPresentation,
+ ) -> Result<Reconnected> {
+     if matches!(target, AppServerTarget::Cloud) {
+-        color_eyre::eyre::bail!("Reopen Codex to reconnect the cloud backend.");
++        color_eyre::eyre::bail!("Reopen Modex to reconnect the cloud backend.");
+     }
+     let mode = target.thread_params_mode();
+     if matches!(target, AppServerTarget::Embedded) {
+@@ -257,12 +257,12 @@ impl App {
+         // The picker can take focus mid-keystroke, and drafts may be parked in other views.
+         let confirmation = SelectionViewParams {
+             view_id: Some(ChatWidget::RECONNECT_DISCARD_VIEW_ID),
+-            title: Some("Exit Codex?".into()),
++            title: Some("Exit Modex?".into()),
+             subtitle: Some("Any unsent work will be lost.".into()),
+             allow_input_when_disconnected: true,
+             items: vec![
+                 SelectionItem {
+-                    name: "Stay in Codex".into(),
++                    name: "Stay in Modex".into(),
+                     dismiss_on_select: true,
+                     ..Default::default()
+                 },
+@@ -871,7 +871,7 @@ impl App {
+         #[cfg(any(target_os = "windows", test))]
+         if interrupted_windows_setup {
+             self.chat_widget.add_error_message(
+-                "Windows sandbox setup was interrupted. Restart Codex before using Agent mode."
++                "Windows sandbox setup was interrupted. Restart Modex before using Agent mode."
+                     .to_string(),
+             );
+         }
+diff --git a/codex-rs/tui/src/app/remote_control.rs b/codex-rs/tui/src/app/remote_control.rs
+index a296b7a..71f4114 100644
+--- a/codex-rs/tui/src/app/remote_control.rs
++++ b/codex-rs/tui/src/app/remote_control.rs
+@@ -253,18 +253,18 @@ async fn verified_daemon_session(
+     let status = codex_app_server_daemon::run(codex_app_server_daemon::LifecycleCommand::Version)
+         .await
+         .map_err(|_| {
+-            "Codex could not verify that it manages the local background server.".to_string()
++            "Modex could not verify that it manages the local background server.".to_string()
+         })?;
+     let Some(protected) =
+         codex_app_server_client::verified_local_daemon_socket(&status.socket_path)
+             .ok()
+             .flatten()
+     else {
+-        return Err("Codex could not verify that it manages the local background server.".into());
++        return Err("Modex could not verify that it manages the local background server.".into());
+     };
+     if status.backend.is_none() || endpoint != status.socket_path && endpoint != protected.as_path()
+     {
+-        return Err("Codex could not verify that it manages the local background server.".into());
++        return Err("Modex could not verify that it manages the local background server.".into());
+     }
+     let target = crate::AppServerTarget::LocalDaemon {
+         endpoint: crate::RemoteAppServerEndpoint::UnixSocket {
+diff --git a/codex-rs/tui/src/app/server_version_notice.rs b/codex-rs/tui/src/app/server_version_notice.rs
+index b1b836b..c21763c 100644
+--- a/codex-rs/tui/src/app/server_version_notice.rs
++++ b/codex-rs/tui/src/app/server_version_notice.rs
+@@ -63,7 +63,7 @@ impl App {
+                     ServerVersionNoticeKind::Different => "≠",
+                 };
+             Some(format!(
+-                "Service v{server} {comparison} Codex CLI v{client_version}{guidance}"
++                "Service v{server} {comparison} Modex CLI v{client_version}{guidance}"
+             ))
+         });
+     }
+diff --git a/codex-rs/tui/src/app/startup_prompts.rs b/codex-rs/tui/src/app/startup_prompts.rs
+index f404685..c30e8db 100644
+--- a/codex-rs/tui/src/app/startup_prompts.rs
++++ b/codex-rs/tui/src/app/startup_prompts.rs
+@@ -135,7 +135,7 @@ pub(super) fn model_upgrade_for_migration(
+         _ => return None,
+     };
+     let availability = if model == "openai.gpt-5.4" {
+-        "no longer offered in Codex"
++        "no longer offered in Modex"
+     } else {
+         "no longer available"
+     };
+diff --git a/codex-rs/tui/src/app/startup_warnings.rs b/codex-rs/tui/src/app/startup_warnings.rs
+index 4760645..b173857 100644
+--- a/codex-rs/tui/src/app/startup_warnings.rs
++++ b/codex-rs/tui/src/app/startup_warnings.rs
+@@ -75,7 +75,7 @@ impl ThreadView {
+ }
+ 
+ #[cfg(target_os = "linux")]
+-const NFS_MIGRATION_WARNING: &str = "Some Codex SQLite files on NFS have permissions other than 0600. Migration preserves these permissions and requires your confirmation. Before running `codex migrate-nfs-db`, stop Codex on every host that uses these databases.";
++const NFS_MIGRATION_WARNING: &str = "Some Modex SQLite files on NFS have permissions other than 0600. Migration preserves these permissions and requires your confirmation. Before running `modex migrate-nfs-db`, stop Modex on every host that uses these databases.";
+ 
+ #[cfg(target_os = "linux")]
+ pub(super) async fn warn_about_nfs_migration(
+diff --git a/codex-rs/tui/src/app/thread_goal_actions.rs b/codex-rs/tui/src/app/thread_goal_actions.rs
+index db4b424..a174109 100644
+--- a/codex-rs/tui/src/app/thread_goal_actions.rs
++++ b/codex-rs/tui/src/app/thread_goal_actions.rs
+@@ -19,7 +19,7 @@ use codex_protocol::ThreadId;
+ const PERSISTENT_GOAL_USAGE: &str = "Use /goal to enable persistent mode, then send your task.";
+ const EPHEMERAL_THREAD_GOAL_ERROR_MESSAGE: &str = concat!(
+     "Goals need a saved session. This session is temporary.\n",
+-    "Run `codex` to start a saved session, or `codex resume` / `/resume` to reopen one.",
++    "Run `modex` to start a saved session, or `modex resume` / `/resume` to reopen one.",
+ );
+ 
+ impl App {
+diff --git a/codex-rs/tui/src/app/tui_mode_picker.rs b/codex-rs/tui/src/app/tui_mode_picker.rs
+index 6a2341e..aa7f55e 100644
+--- a/codex-rs/tui/src/app/tui_mode_picker.rs
++++ b/codex-rs/tui/src/app/tui_mode_picker.rs
+@@ -21,7 +21,7 @@ impl App {
+                 self.chat_widget.local_settings.tui.fullscreen_transcript = enabled;
+                 let mode = if enabled { "Fullscreen" } else { "Scrollback" };
+                 self.chat_widget.add_info_message(
+-                    format!("Saved TUI mode: {mode}. Restart Codex to apply; launch overrides still apply."),
++                    format!("Saved TUI mode: {mode}. Restart Modex to apply; launch overrides still apply."),
+                     /*hint*/ None,
+                 );
+             }
+diff --git a/codex-rs/tui/src/app/user_verification_errors.rs b/codex-rs/tui/src/app/user_verification_errors.rs
+index 23e6072..ecdd871 100644
+--- a/codex-rs/tui/src/app/user_verification_errors.rs
++++ b/codex-rs/tui/src/app/user_verification_errors.rs
+@@ -12,7 +12,7 @@ use crate::app_command::UserVerificationFailure;
+ pub(super) fn verification_failure(error: &TypedRequestError) -> UserVerificationFailure {
+     let TypedRequestError::Server { source, .. } = error else {
+         return UserVerificationFailure {
+-            message: "Could not complete user verification with the local Codex binary.",
++            message: "Could not complete user verification with the local Modex binary.",
+             details: UserVerificationErrorDetails::Failed {
+                 reason: UserVerificationFailureReason::ServiceError,
+             },
+@@ -25,10 +25,10 @@ pub(super) fn verification_failure(error: &TypedRequestError) -> UserVerificatio
+     let message = match details {
+         Some(UserVerificationErrorDetails::InvalidRequest {
+             reason: UserVerificationInvalidRequestReason::InvalidParams,
+-        }) => "The local Codex binary could not verify this request.",
++        }) => "The local Modex binary could not verify this request.",
+         Some(UserVerificationErrorDetails::Unavailable {
+             reason: UserVerificationUnavailableReason::CredentialMissing,
+-        }) => "No user-verification credential is available in the local Codex binary.",
++        }) => "No user-verification credential is available in the local Modex binary.",
+         Some(UserVerificationErrorDetails::Unavailable {
+             reason: UserVerificationUnavailableReason::BiometricsUnavailable,
+         }) => "Biometric verification is currently unavailable on this device.",
+@@ -53,7 +53,7 @@ pub(super) fn verification_failure(error: &TypedRequestError) -> UserVerificatio
+         | Some(UserVerificationErrorDetails::Failed {
+             reason: UserVerificationFailureReason::ServiceError,
+         })
+-        | None => "The local Codex binary could not complete user verification.",
++        | None => "The local Modex binary could not complete user verification.",
+     };
+     UserVerificationFailure {
+         message,
+diff --git a/codex-rs/tui/src/app_server_connection.rs b/codex-rs/tui/src/app_server_connection.rs
+index 4a13063..8b34381 100644
+--- a/codex-rs/tui/src/app_server_connection.rs
++++ b/codex-rs/tui/src/app_server_connection.rs
+@@ -17,7 +17,7 @@ use codex_utils_absolute_path::AbsolutePathBuf;
+ pub(crate) async fn connect(target: &AppServerTarget) -> color_eyre::Result<AppServerClient> {
+     match target {
+         AppServerTarget::Cloud => {
+-            color_eyre::eyre::bail!("Reopen Codex to reconnect the cloud backend.");
++            color_eyre::eyre::bail!("Reopen Modex to reconnect the cloud backend.");
+         }
+         AppServerTarget::Embedded => {
+             color_eyre::eyre::bail!("embedded sessions have no remote connection");
+diff --git a/codex-rs/tui/src/bottom_pane/approval_overlay.rs b/codex-rs/tui/src/bottom_pane/approval_overlay.rs
+index df44236..830aa5a 100644
+--- a/codex-rs/tui/src/bottom_pane/approval_overlay.rs
++++ b/codex-rs/tui/src/bottom_pane/approval_overlay.rs
+@@ -325,7 +325,7 @@ impl ApprovalOverlay {
+             ApprovalRequest::McpElicitation(request) => (
+                 elicitation_options(approval_keymap, request.has_required_fields),
+                 format!(
+-                    "Codex cannot display this form from {}.",
++                    "Modex cannot display this form from {}.",
+                     crate::app_server_approval_conversions::mcp_server_label(
+                         &request.server_name,
+                         request.environment_id.as_deref()
+@@ -959,7 +959,7 @@ fn exec_options(
+                 shortcuts: keymap.deny.clone(),
+             }),
+             CommandExecutionApprovalDecision::Cancel => Some(ApprovalOption {
+-                label: "No, and tell Codex what to do differently".to_string(),
++                label: "No, and tell Modex what to do differently".to_string(),
+                 decision: ApprovalDecision::Command(CommandExecutionApprovalDecision::Cancel),
+                 shortcuts: keymap.decline.clone(),
+             }),
+@@ -1078,7 +1078,7 @@ fn patch_options(keymap: &ApprovalKeymap) -> Vec<ApprovalOption> {
+             shortcuts: keymap.approve_for_session.clone(),
+         },
+         ApprovalOption {
+-            label: "No, and tell Codex what to do differently".to_string(),
++            label: "No, and tell Modex what to do differently".to_string(),
+             decision: ApprovalDecision::FileChange(FileChangeApprovalDecision::Cancel),
+             shortcuts: keymap.decline.clone(),
+         },
+diff --git a/codex-rs/tui/src/bottom_pane/experimental_features_view.rs b/codex-rs/tui/src/bottom_pane/experimental_features_view.rs
+index 2703182..0edd679 100644
+--- a/codex-rs/tui/src/bottom_pane/experimental_features_view.rs
++++ b/codex-rs/tui/src/bottom_pane/experimental_features_view.rs
+@@ -104,7 +104,7 @@ impl ExperimentalFeaturesView {
+             Paragraph::new(Line::from("Experimental features".bold())).wrap(Wrap { trim: false }),
+         );
+         for text in [
+-            "Checked features are configured on. Some experimental features take effect only in new tasks or after restarting the Codex server.",
++            "Checked features are configured on. Some experimental features take effect only in new tasks or after restarting the Modex server.",
+             self.discovery_status.as_str(),
+         ].into_iter().filter(|text| !text.is_empty()) {
+             for line in textwrap::wrap(text, usize::from(width.max(1))) {
+@@ -317,7 +317,7 @@ impl BottomPaneView for ExperimentalFeaturesView {
+             }
+             Err(error) => {
+                 tracing::warn!(%error, "experimental feature discovery failed");
+-                self.discovery_status = "Server experiments unavailable. Reopen /experimental to retry; restart this Codex client if requests remain unanswered.".to_string();
++                self.discovery_status = "Server experiments unavailable. Reopen /experimental to retry; restart this Modex client if requests remain unanswered.".to_string();
+             }
+         }
+         true
+diff --git a/codex-rs/tui/src/bottom_pane/hooks_browser_view.rs b/codex-rs/tui/src/bottom_pane/hooks_browser_view.rs
+index 7f85c35..893758f 100644
+--- a/codex-rs/tui/src/bottom_pane/hooks_browser_view.rs
++++ b/codex-rs/tui/src/bottom_pane/hooks_browser_view.rs
+@@ -702,7 +702,7 @@ fn event_description(event_name: HookEventName) -> &'static str {
+         HookEventName::UserPromptSubmit => "When the user submits a prompt",
+         HookEventName::SubagentStart => "When a subagent is created",
+         HookEventName::SubagentStop => "Right before a subagent ends its turn",
+-        HookEventName::Stop => "Right before Codex ends its turn",
++        HookEventName::Stop => "Right before Modex ends its turn",
+         HookEventName::Interrupt => "Right before an interrupted turn is aborted",
+     }
+ }
+diff --git a/codex-rs/tui/src/bottom_pane/memories_settings_view.rs b/codex-rs/tui/src/bottom_pane/memories_settings_view.rs
+index 5cc3862..0c01bdf 100644
+--- a/codex-rs/tui/src/bottom_pane/memories_settings_view.rs
++++ b/codex-rs/tui/src/bottom_pane/memories_settings_view.rs
+@@ -122,7 +122,7 @@ impl MemoriesSettingsView {
+         header.push(Paragraph::new(Line::from("Memories".bold())).wrap(Wrap { trim: false }));
+         header.push(
+             Paragraph::new(Line::from(
+-                "Choose how Codex uses and creates memories. Changes are saved to config.toml"
++                "Choose how Modex uses and creates memories. Changes are saved to config.toml"
+                     .dim(),
+             ))
+             .wrap(Wrap { trim: false }),
+@@ -137,7 +137,7 @@ impl MemoriesSettingsView {
+         );
+         header.push(
+             Paragraph::new(Line::from(
+-                "This clears local memory files and rollout summaries for the current Codex home."
++                "This clears local memory files and rollout summaries for the current Modex home."
+                     .dim(),
+             ))
+             .wrap(Wrap { trim: false }),
+diff --git a/codex-rs/tui/src/chatwidget/connectors.rs b/codex-rs/tui/src/chatwidget/connectors.rs
+index 7c30eb7..df6e51a 100644
+--- a/codex-rs/tui/src/chatwidget/connectors.rs
++++ b/codex-rs/tui/src/chatwidget/connectors.rs
+@@ -305,7 +305,7 @@ impl ChatWidget {
+             let instructions = if connector.is_accessible {
+                 "Manage this app in your browser."
+             } else {
+-                "Install this app in your browser, then reload Codex."
++                "Install this app in your browser, then reload Modex."
+             };
+             if let Some(install_url) = connector.install_url.clone() {
+                 let app_id = connector.id.clone();
+diff --git a/codex-rs/tui/src/chatwidget/notifications.rs b/codex-rs/tui/src/chatwidget/notifications.rs
+index 2e48749..ed1bdf2 100644
+--- a/codex-rs/tui/src/chatwidget/notifications.rs
++++ b/codex-rs/tui/src/chatwidget/notifications.rs
+@@ -48,7 +48,7 @@ impl Notification {
+             }
+             Notification::EditApprovalRequested { cwd, changes } => {
+                 format!(
+-                    "Codex wants to edit {}",
++                    "Modex wants to edit {}",
+                     if changes.len() == 1 {
+                         #[allow(clippy::unwrap_used)]
+                         display_path_for(changes.first().unwrap(), cwd)
+diff --git a/codex-rs/tui/src/chatwidget/permission_popups.rs b/codex-rs/tui/src/chatwidget/permission_popups.rs
+index a91e85c..f982e89 100644
+--- a/codex-rs/tui/src/chatwidget/permission_popups.rs
++++ b/codex-rs/tui/src/chatwidget/permission_popups.rs
+@@ -446,7 +446,7 @@ impl ChatWidget {
+             vec![
+                 Line::default(),
+                 Line::from(
+-                    "When Codex runs with full access, it can edit any file on your computer and run commands with network, without your approval.",
++                    "When Modex runs with full access, it can edit any file on your computer and run commands with network, without your approval.",
+                 ),
+                 Line::default(),
+                 Line::from(vec![
+@@ -457,7 +457,7 @@ impl ChatWidget {
+             ]
+         } else {
+             vec![Line::from(vec![
+-                "When Codex runs with full access, it can edit any file on your computer and run commands with network, without your approval. "
++                "When Modex runs with full access, it can edit any file on your computer and run commands with network, without your approval. "
+                     .into(),
+                 "Exercise caution when enabling full access. This significantly increases the risk of data loss, leaks, or unexpected behavior."
+                     .red(),
+diff --git a/codex-rs/tui/src/chatwidget/permissions_menu.rs b/codex-rs/tui/src/chatwidget/permissions_menu.rs
+index b6614dc..5d4e562 100644
+--- a/codex-rs/tui/src/chatwidget/permissions_menu.rs
++++ b/codex-rs/tui/src/chatwidget/permissions_menu.rs
+@@ -12,7 +12,7 @@ pub(super) fn permission_preset_description(preset: &ApprovalPreset) -> &'static
+             "Read and edit workspace files and run commands, with approval required for internet access or edits outside the workspace"
+         }
+         "full-access" => {
+-            "Use with caution: Codex can edit files outside this workspace and access the internet without approval"
++            "Use with caution: Modex can edit files outside this workspace and access the internet without approval"
+         }
+         _ => preset.description,
+     }
+diff --git a/codex-rs/tui/src/chatwidget/plugin_catalog.rs b/codex-rs/tui/src/chatwidget/plugin_catalog.rs
+index 0f476af..7189992 100644
+--- a/codex-rs/tui/src/chatwidget/plugin_catalog.rs
++++ b/codex-rs/tui/src/chatwidget/plugin_catalog.rs
+@@ -389,7 +389,7 @@ impl ChatWidget {
+         let header = Paragraph::new(vec![
+             Line::from("Plugins".bold()),
+             Line::from(format!("Remove {marketplace_display_name} marketplace?").dim()),
+-            Line::from("This removes the configured marketplace from Codex.".dim()),
++            Line::from("This removes the configured marketplace from Modex.".dim()),
+         ])
+         .wrap(Wrap { trim: false });
+ 
+diff --git a/codex-rs/tui/src/chatwidget/provider_error.rs b/codex-rs/tui/src/chatwidget/provider_error.rs
+index 463ffda..0e0a679 100644
+--- a/codex-rs/tui/src/chatwidget/provider_error.rs
++++ b/codex-rs/tui/src/chatwidget/provider_error.rs
+@@ -21,7 +21,7 @@ impl ChatWidget {
+                 let provider = provider_name(model_provider);
+                 let current = provider_name(current_model_provider);
+                 format!(
+-                    "This chat uses {provider}, but Codex now uses {current}, so this chat is read-only."
++                    "This chat uses {provider}, but Modex now uses {current}, so this chat is read-only."
+                 )
+             }
+             ModelProviderError::ModelProviderNotConfigured { model_provider } => {
+diff --git a/codex-rs/tui/src/chatwidget/safety_buffering.rs b/codex-rs/tui/src/chatwidget/safety_buffering.rs
+index af1587a..3085997 100644
+--- a/codex-rs/tui/src/chatwidget/safety_buffering.rs
++++ b/codex-rs/tui/src/chatwidget/safety_buffering.rs
+@@ -10,7 +10,7 @@ const SAFETY_BUFFERING_LEARN_MORE_URL: &str = "https://help.openai.com/en/articl
+ 
+ const SAFETY_BUFFERING_HEADER: &str = "Giving this request a little extra thought";
+ const SAFETY_BUFFERING_MESSAGE_WITH_RETRY: &str = "If you'd rather not wait, retry with a faster model. It may be less capable of handling complex requests.";
+-const SAFETY_BUFFERING_FOOTER: &str = "No action is required. Codex will keep waiting, and this menu will close when the response is ready.";
++const SAFETY_BUFFERING_FOOTER: &str = "No action is required. Modex will keep waiting, and this menu will close when the response is ready.";
+ 
+ struct SafetyBufferingHeader(Vec<Line<'static>>);
+ 
+diff --git a/codex-rs/tui/src/chatwidget/safety_recourse/metadata.rs b/codex-rs/tui/src/chatwidget/safety_recourse/metadata.rs
+index 94d7844..451d5c0 100644
+--- a/codex-rs/tui/src/chatwidget/safety_recourse/metadata.rs
++++ b/codex-rs/tui/src/chatwidget/safety_recourse/metadata.rs
+@@ -82,13 +82,13 @@ pub(super) fn parse(mut value: Value) -> Option<(Domain, Option<Recourse>)> {
+         | ("file_content", "file_tool_result", "tool") => (
+             "when content from a file involves ",
+             "when content could enable ",
+-            Some("You can continue without this file or ask Codex for an overview of "),
++            Some("You can continue without this file or ask Modex for an overview of "),
+         ),
+         ("web_search_result", "web_tool_call", "assistant")
+         | ("web_search_result", "web_tool_result", "tool") => (
+             "when a web search result contains information about ",
+             "when content could enable ",
+-            Some("You can retry without web search or ask Codex for an overview of "),
++            Some("You can retry without web search or ask Modex for an overview of "),
+         ),
+         ("other_tool", "other_tool_call", "assistant")
+         | ("other_tool", "other_tool_result", "tool") => {
+@@ -172,7 +172,7 @@ pub(super) fn parse(mut value: Value) -> Option<(Domain, Option<Recourse>)> {
+         }
+         suggestions.push((label.into(), prompt.into()));
+     }
+-    let overview = "You can ask Codex for an overview of ";
++    let overview = "You can ask Modex for an overview of ";
+     let (lead, offer) = match wire.domain {
+         Domain::Bio => (bio_lead, bio_offer.unwrap_or(overview)),
+         Domain::Cyber => (cyber_lead, overview),
+diff --git a/codex-rs/tui/src/chatwidget/tui_mode_picker.rs b/codex-rs/tui/src/chatwidget/tui_mode_picker.rs
+index dba9405..9bd1dcb 100644
+--- a/codex-rs/tui/src/chatwidget/tui_mode_picker.rs
++++ b/codex-rs/tui/src/chatwidget/tui_mode_picker.rs
+@@ -15,7 +15,7 @@ impl ChatWidget {
+                 "Scrollback",
+                 "Native terminal copy, paste and scrollback",
+             ),
+-            (true, "Fullscreen", "Scroll within Codex's fullscreen view"),
++            (true, "Fullscreen", "Scroll within Modex's fullscreen view"),
+         ]
+         .into_iter()
+         .map(|(enabled, name, description)| SelectionItem {
+diff --git a/codex-rs/tui/src/chatwidget/turn_runtime.rs b/codex-rs/tui/src/chatwidget/turn_runtime.rs
+index 764eb75..601027f 100644
+--- a/codex-rs/tui/src/chatwidget/turn_runtime.rs
++++ b/codex-rs/tui/src/chatwidget/turn_runtime.rs
+@@ -428,7 +428,7 @@ impl ChatWidget {
+         self.finalize_turn();
+ 
+         let message = if message.trim().is_empty() {
+-            "Codex is currently experiencing high load.".to_string()
++            "Modex is currently experiencing high load.".to_string()
+         } else {
+             message
+         };
+@@ -576,7 +576,7 @@ impl ChatWidget {
+         // Keep owner remediation in history even when the optional backend banner is unavailable.
+         let (message, nudge) = match rate_limit_reached_type {
+             Some(RateLimitReachedType::WorkspaceOwnerCreditsDepleted) => (
+-                    "You're out of credits. Your workspace is out of credits. Add credits to continue using Codex."
++                    "You're out of credits. Your workspace is out of credits. Add credits to continue using Modex."
+                         .to_string(),
+                     None,
+             ),
+diff --git a/codex-rs/tui/src/daemon_recovery.rs b/codex-rs/tui/src/daemon_recovery.rs
+index ca3a75e..7d61aa4 100644
+--- a/codex-rs/tui/src/daemon_recovery.rs
++++ b/codex-rs/tui/src/daemon_recovery.rs
+@@ -189,7 +189,7 @@ fn recovery_view(
+                     require_explicit_confirmation: true,
+                     is_disabled: !can_restart,
+                     disabled_reason: if !managed_daemon {
+-                        Some("This server is not managed by Codex.".to_string())
++                        Some("This server is not managed by Modex.".to_string())
+                     } else if issue.restart_features.is_none() {
+                         Some("Restart cannot resolve this compatibility check.".to_string())
+                     } else {
+diff --git a/codex-rs/tui/src/daemon_startup.rs b/codex-rs/tui/src/daemon_startup.rs
+index 293a496..c3ab96c 100644
+--- a/codex-rs/tui/src/daemon_startup.rs
++++ b/codex-rs/tui/src/daemon_startup.rs
+@@ -62,7 +62,7 @@ pub fn uses_wsl_drvfs(codex_home: &std::path::Path) -> bool {
+ }
+ 
+ #[cfg(any(windows, test))]
+-pub(super) const ELEVATED_LAUNCH_WARNING: &str = "Running as administrator: shared background server disabled. To enable it, restart Codex in a terminal without administrator permissions.";
++pub(super) const ELEVATED_LAUNCH_WARNING: &str = "Running as administrator: shared background server disabled. To enable it, restart Modex in a terminal without administrator permissions.";
+ 
+ #[derive(Debug, thiserror::Error)]
+ #[error("Cannot use the shared background server: {reason}.\n{FAILURE_HINT}")]
+diff --git a/codex-rs/tui/src/device_login.rs b/codex-rs/tui/src/device_login.rs
+index 45632d9..c843f0b 100644
+--- a/codex-rs/tui/src/device_login.rs
++++ b/codex-rs/tui/src/device_login.rs
+@@ -183,14 +183,14 @@ pub(crate) async fn handle_event_during_device_login(
+             color_eyre::eyre::eyre!(message).wrap_err(crate::onboarding::SETUP_CONNECTION_LOST),
+         )),
+         AppServerEvent::Lagged { .. } => Err(io::Error::other(
+-            "Lost the gateway sign-in result. Restart Codex to check the connection.",
++            "Lost the gateway sign-in result. Restart Modex to check the connection.",
+         )),
+         AppServerEvent::ServerRequest(request) => {
+             origin
+                 .server_request_reply_handle(request.id().clone())
+                 .reject(codex_app_server_protocol::JSONRPCErrorError {
+                     code: -32000,
+-                    message: "Codex cannot handle this request during gateway sign-in".into(),
++                    message: "Modex cannot handle this request during gateway sign-in".into(),
+                     data: None,
+                 })
+                 .await?;
+diff --git a/codex-rs/tui/src/external_agent_config_migration/model.rs b/codex-rs/tui/src/external_agent_config_migration/model.rs
+index b6760d3..d20df36 100644
+--- a/codex-rs/tui/src/external_agent_config_migration/model.rs
++++ b/codex-rs/tui/src/external_agent_config_migration/model.rs
+@@ -56,7 +56,7 @@ pub(crate) fn external_agent_config_migration_groups(
+             } else {
+                 format!("Projects ({project_count})")
+             },
+-            description: "Add Codex files alongside your existing project files",
++            description: "Add Modex files alongside your existing project files",
+             item_indices: projects,
+         });
+     }
+diff --git a/codex-rs/tui/src/external_agent_config_migration/render.rs b/codex-rs/tui/src/external_agent_config_migration/render.rs
+index 4d6a736..a2cd65a 100644
+--- a/codex-rs/tui/src/external_agent_config_migration/render.rs
++++ b/codex-rs/tui/src/external_agent_config_migration/render.rs
+@@ -84,12 +84,12 @@ impl WidgetRef for &ExternalAgentConfigMigrationScreen {
+         let intro_lines = match self.view {
+             MigrationView::Summary => vec![
+                 Line::from("Bring over supported setup from another coding agent."),
+-                Line::from("Codex may add files to your current project folder."),
++                Line::from("Modex may add files to your current project folder."),
+                 Line::from("Your existing setup will not be changed."),
+             ],
+             MigrationView::Customize => vec![
+                 Line::from("Choose items to import."),
+-                Line::from("Codex may add files to your current project folder."),
++                Line::from("Modex may add files to your current project folder."),
+                 Line::from("Your existing setup will not be changed."),
+             ],
+         };
+diff --git a/codex-rs/tui/src/goal_files.rs b/codex-rs/tui/src/goal_files.rs
+index e6083fc..8905b09 100644
+--- a/codex-rs/tui/src/goal_files.rs
++++ b/codex-rs/tui/src/goal_files.rs
+@@ -17,7 +17,7 @@ use codex_protocol::protocol::MAX_THREAD_GOAL_OBJECTIVE_CHARS;
+ use codex_protocol::user_input::TextElement;
+ use uuid::Uuid;
+ 
+-const GOAL_FILE_PREFIX: &str = "Read the Codex goal objective file at ";
++const GOAL_FILE_PREFIX: &str = "Read the Modex goal objective file at ";
+ const GOAL_FILE_SUFFIX: &str = " before continuing.";
+ const GOAL_FILE_NAME: &str = "goal-objective.md";
+ 
+diff --git a/codex-rs/tui/src/history_cell/approvals.rs b/codex-rs/tui/src/history_cell/approvals.rs
+index b6ba3ac..80c2942 100644
+--- a/codex-rs/tui/src/history_cell/approvals.rs
++++ b/codex-rs/tui/src/history_cell/approvals.rs
+@@ -141,7 +141,7 @@ pub fn new_approval_decision_cell(
+                     vec![
+                         actor.subject().into(),
+                         "persisted".bold(),
+-                        " Codex network access to ".into(),
++                        " Modex network access to ".into(),
+                         Span::from(target).dim(),
+                     ],
+                 ),
+diff --git a/codex-rs/tui/src/history_cell/delegated_message.rs b/codex-rs/tui/src/history_cell/delegated_message.rs
+index 4c27eef..bd9ce15 100644
+--- a/codex-rs/tui/src/history_cell/delegated_message.rs
++++ b/codex-rs/tui/src/history_cell/delegated_message.rs
+@@ -13,7 +13,7 @@ pub(crate) struct DelegatedMessageCell {
+ impl DelegatedMessageCell {
+     pub(crate) fn new(source_thread_id: &str, markdown: String) -> Self {
+         Self {
+-            attribution: format!("Sent by Codex from task {source_thread_id}"),
++            attribution: format!("Sent by Modex from task {source_thread_id}"),
+             markdown,
+         }
+     }
+diff --git a/codex-rs/tui/src/history_cell/session.rs b/codex-rs/tui/src/history_cell/session.rs
+index cb2a4df..90b88f7 100644
+--- a/codex-rs/tui/src/history_cell/session.rs
++++ b/codex-rs/tui/src/history_cell/session.rs
+@@ -42,10 +42,11 @@ pub(crate) fn with_border_with_inner_width(
+ 
+ /// Brand title shared by the session header and the status card; each owns its own indentation.
+ pub(crate) fn codex_title(version: &str) -> Vec<Span<'static>> {
++    let _ = version; // the upstream version is not shown: Modex has its own
+     vec![
+         ">_ ".fg(accent_color()),
+         "Modex".bold(),
+-        format!(" {} (Codex {version})", codex_modex::MODEX_VERSION).dim(),
++        format!(" v{} a fork of Codex by OpenAI", codex_modex::MODEX_VERSION).dim(),
+     ]
+ }
+ 
+@@ -244,7 +245,7 @@ pub(crate) fn getting_started() -> PlainHistoryCell {
+         Line::from(vec![
+             "  ".into(),
+             "/init".into(),
+-            " - create an AGENTS.md file with instructions for Codex".dim(),
++            " - create an AGENTS.md file with instructions for Modex".dim(),
+         ]),
+         Line::from(vec![
+             "  ".into(),
+@@ -254,7 +255,7 @@ pub(crate) fn getting_started() -> PlainHistoryCell {
+         Line::from(vec![
+             "  ".into(),
+             "/permissions".into(),
+-            " - choose what Codex is allowed to do".dim(),
++            " - choose what Modex is allowed to do".dim(),
+         ]),
+         Line::from(vec![
+             "  ".into(),
+@@ -407,9 +408,8 @@ impl HistoryCell for SessionHeaderHistoryCell {
+     fn raw_lines(&self) -> Vec<Line<'static>> {
+         let mut lines = vec![
+             Line::from(format!(
+-                "Modex {} (Codex {})",
+-                codex_modex::MODEX_VERSION,
+-                self.version
++                "Modex v{} a fork of Codex by OpenAI",
++                codex_modex::MODEX_VERSION
+             )),
+             Line::from(format!(
+                 "model: {}{}",
+diff --git a/codex-rs/tui/src/ide_context/ipc.rs b/codex-rs/tui/src/ide_context/ipc.rs
+index 5fd76e0..420b84c 100644
+--- a/codex-rs/tui/src/ide_context/ipc.rs
++++ b/codex-rs/tui/src/ide_context/ipc.rs
+@@ -27,7 +27,7 @@ const OPEN_IDE_HINT: &str =
+ #[cfg(any(unix, windows))]
+ const IDE_DID_NOT_PROVIDE_CONTEXT_HINT: &str = "The IDE extension did not provide context.";
+ #[cfg(any(unix, windows))]
+-const KEEP_TRYING_HINT: &str = "Codex will keep trying on future messages.";
++const KEEP_TRYING_HINT: &str = "Modex will keep trying on future messages.";
+ 
+ #[derive(Debug, Error)]
+ pub(crate) enum IdeContextError {
+@@ -69,10 +69,10 @@ impl IdeContextError {
+                 "The selected IDE context is too large. Clear any large selection in your IDE and try /ide again.".to_string()
+             }
+             IdeContextError::Send(_) => {
+-                "Codex could not request IDE context. Try /ide again.".to_string()
++                "Modex could not request IDE context. Try /ide again.".to_string()
+             }
+             IdeContextError::Read(_) | IdeContextError::InvalidResponse(_) => {
+-                "Codex could not read IDE context. Try /ide again.".to_string()
++                "Modex could not read IDE context. Try /ide again.".to_string()
+             }
+         }
+     }
+@@ -89,11 +89,11 @@ impl IdeContextError {
+                 OPEN_IDE_HINT.to_string()
+             }
+             IdeContextError::Read(error) if error.kind() == std::io::ErrorKind::TimedOut => {
+-                "Codex timed out waiting for IDE context. It will keep trying on future messages."
++                "Modex timed out waiting for IDE context. It will keep trying on future messages."
+                     .to_string()
+             }
+             IdeContextError::RequestFailed(error) if error == "client-disconnected" => {
+-                hint_with_retry("The IDE connection changed while Codex was requesting context.")
++                hint_with_retry("The IDE connection changed while Modex was requesting context.")
+             }
+             IdeContextError::RequestFailed(error) if error == "request-timeout" => {
+                 hint_with_retry("The IDE extension did not answer in time.")
+@@ -106,13 +106,13 @@ impl IdeContextError {
+                 "The connected IDE client does not support IDE context requests.".to_string()
+             }
+             IdeContextError::Send(_) => {
+-                hint_with_retry("Codex lost the IDE connection while requesting context.")
++                hint_with_retry("Modex lost the IDE connection while requesting context.")
+             }
+             IdeContextError::InvalidResponse(_) => {
+-                hint_with_retry("Codex received an unexpected IDE context response.")
++                hint_with_retry("Modex received an unexpected IDE context response.")
+             }
+             IdeContextError::RequestFailed(_) => hint_with_retry(IDE_DID_NOT_PROVIDE_CONTEXT_HINT),
+-            IdeContextError::Read(_) => hint_with_retry("Codex could not read IDE context."),
++            IdeContextError::Read(_) => hint_with_retry("Modex could not read IDE context."),
+         }
+     }
+ 
+diff --git a/codex-rs/tui/src/keymap/chords.rs b/codex-rs/tui/src/keymap/chords.rs
+index f874b55..519d95e 100644
+--- a/codex-rs/tui/src/keymap/chords.rs
++++ b/codex-rs/tui/src/keymap/chords.rs
+@@ -1048,7 +1048,7 @@ fn validate_reserved_strokes(binding: &RuntimeChordBinding) -> Result<(), String
+ 
+     if binding.conflicts_with_workspace_shortcut() {
+         return Err(format!(
+-            "Invalid `{path}` = `{}`: this combination can copy a selection or quit Codex. Choose a different chord or leader.",
++            "Invalid `{path}` = `{}`: this combination can copy a selection or quit Modex. Choose a different chord or leader.",
+             binding.spec
+         ));
+     }
+diff --git a/codex-rs/tui/src/keymap_setup/debug.rs b/codex-rs/tui/src/keymap_setup/debug.rs
+index 0415086..bade15e 100644
+--- a/codex-rs/tui/src/keymap_setup/debug.rs
++++ b/codex-rs/tui/src/keymap_setup/debug.rs
+@@ -22,8 +22,8 @@ use super::actions::matching_actions_for_key_event;
+ use super::key_event_to_config_key_spec;
+ 
+ const MISSING_KEY_HINT_DELAY: Duration = Duration::from_secs(3);
+-const SHORT_MISSING_KEY_HINT: &str = "Tip: Codex can only inspect keys your terminal sends.";
+-const DELAYED_MISSING_KEY_HINT: &str = "Still waiting? If nothing changes when you press a key, your terminal is not sending that key to Codex. Only received keys can be assigned as shortcuts.";
++const SHORT_MISSING_KEY_HINT: &str = "Tip: Modex can only inspect keys your terminal sends.";
++const DELAYED_MISSING_KEY_HINT: &str = "Still waiting? If nothing changes when you press a key, your terminal is not sending that key to Modex. Only received keys can be assigned as shortcuts.";
+ 
+ struct KeymapDebugReport {
+     detected: KeyBinding,
+@@ -64,7 +64,7 @@ impl KeymapDebugView {
+         let mut lines = vec![
+             Line::from("Keypress Inspector".bold()),
+             Line::from(
+-                "Press any key to see what Codex receives. Esc is inspected; Ctrl+C closes.".dim(),
++                "Press any key to see what Modex receives. Esc is inspected; Ctrl+C closes.".dim(),
+             ),
+         ];
+         let hint = if self.should_show_delayed_hint(now) {
+diff --git a/codex-rs/tui/src/keymap_setup/picker.rs b/codex-rs/tui/src/keymap_setup/picker.rs
+index 975a06c..9bdd419 100644
+--- a/codex-rs/tui/src/keymap_setup/picker.rs
++++ b/codex-rs/tui/src/keymap_setup/picker.rs
+@@ -323,7 +323,7 @@ fn keymap_debug_tab() -> SelectionTab {
+         label: "Debug".to_string(),
+         header: keymap_header(
+             "Inspect keypresses from your terminal.".to_string(),
+-            "See the key Codex detects and any shortcuts assigned to it.".to_string(),
++            "See the key Modex detects and any shortcuts assigned to it.".to_string(),
+         ),
+         items: vec![SelectionItem {
+             name: "Inspect keypresses".to_string(),
+diff --git a/codex-rs/tui/src/lib.rs b/codex-rs/tui/src/lib.rs
+index 3d795ae..d7e242a 100644
+--- a/codex-rs/tui/src/lib.rs
++++ b/codex-rs/tui/src/lib.rs
+@@ -1671,7 +1671,7 @@ async fn run_ratatui_app(
+             session_log::log_session_end();
+             let _ = tui.terminal.clear();
+             Ok(AppExitInfo::fatal(format!(
+-                "No saved session found with ID {id_str}. Run `codex {action}` without an ID to choose from existing sessions."
++                "No saved session found with ID {id_str}. Run `modex {action}` without an ID to choose from existing sessions."
+             )))
+         };
+ 
+diff --git a/codex-rs/tui/src/model_migration.rs b/codex-rs/tui/src/model_migration.rs
+index 54f80e5..5e6d9c0 100644
+--- a/codex-rs/tui/src/model_migration.rs
++++ b/codex-rs/tui/src/model_migration.rs
+@@ -89,7 +89,7 @@ pub(crate) fn migration_copy_for_models(
+     }
+ 
+     let heading_text = Span::from(format!(
+-        "Codex just got an upgrade. Introducing {target_display_name}."
++        "Modex just got an upgrade. Introducing {target_display_name}."
+     ))
+     .bold();
+     let description_line: Line<'static>;
+diff --git a/codex-rs/tui/src/notifications/osc.rs b/codex-rs/tui/src/notifications/osc.rs
+index 435ffb4..8cf3bd3 100644
+--- a/codex-rs/tui/src/notifications/osc.rs
++++ b/codex-rs/tui/src/notifications/osc.rs
+@@ -69,7 +69,7 @@ impl Command for PostNotification<'_> {
+         }
+         let sequence = match self.protocol {
+             OscProtocol::Osc9 => format!("\x1b]9;{body}\x07"),
+-            OscProtocol::Osc777 => format!("\x1b]777;notify;Codex;{body}\x1b\\"),
++            OscProtocol::Osc777 => format!("\x1b]777;notify;Modex;{body}\x1b\\"),
+         };
+         if self.dcs_passthrough {
+             f.write_str(&crate::terminal_capabilities::escaped_dcs(&sequence))
+diff --git a/codex-rs/tui/src/onboarding/auth.rs b/codex-rs/tui/src/onboarding/auth.rs
+index ecd87a7..166ef85 100644
+--- a/codex-rs/tui/src/onboarding/auth.rs
++++ b/codex-rs/tui/src/onboarding/auth.rs
+@@ -553,12 +553,12 @@ impl AuthModeWidget {
+             vec!["  Sign in another way".into(), "".into()]
+         } else if self.bedrock_setup_enabled || self.gcp_setup_enabled || self.gateway_setup_enabled
+         {
+-            vec!["  Choose how you want to use Codex.".into(), "".into()]
++            vec!["  Choose how you want to use Modex.".into(), "".into()]
+         } else {
+             vec![
+                 Line::from(vec![
+                     "  ".into(),
+-                    "Sign in with ChatGPT to use Codex as part of your paid plan".into(),
++                    "Sign in with ChatGPT to use Modex as part of your paid plan".into(),
+                 ]),
+                 Line::from(vec![
+                     "  ".into(),
+@@ -783,7 +783,7 @@ impl AuthModeWidget {
+         let mut docs_line =
+             HyperlinkLine::new(Line::from("  Learn about permissions and approvals in the ").dim());
+         docs_line.push_span(
+-            "Codex docs".underlined(),
++            "Modex docs".underlined(),
+             Some("https://developers.openai.com/codex/security"),
+         );
+         let mut preferences_line =
+@@ -804,7 +804,7 @@ impl AuthModeWidget {
+             "  You're in control".into(),
+             docs_line,
+             "".into(),
+-            "  Codex can make mistakes".into(),
++            "  Modex can make mistakes".into(),
+             HyperlinkLine::new(
+                 "  Review the code it writes and commands it runs"
+                     .dim()
+@@ -843,7 +843,7 @@ impl AuthModeWidget {
+         let lines = vec![
+             "✓ API key configured".fg(Color::Green).into(),
+             "".into(),
+-            "  Codex will use usage-based billing with your API key.".into(),
++            "  Modex will use usage-based billing with your API key.".into(),
+         ];
+ 
+         Paragraph::new(lines)
+diff --git a/codex-rs/tui/src/onboarding/auth/headless_chatgpt_login.rs b/codex-rs/tui/src/onboarding/auth/headless_chatgpt_login.rs
+index cec52f2..6610343 100644
+--- a/codex-rs/tui/src/onboarding/auth/headless_chatgpt_login.rs
++++ b/codex-rs/tui/src/onboarding/auth/headless_chatgpt_login.rs
+@@ -142,7 +142,7 @@ pub(crate) fn render_device_code_prompt<'a>(
+         lines.push(Line::from(vec!["  ".into(), user_code.cyan().bold()]));
+         lines.push("".into());
+         lines.push(
+-            "  Continue only if you started this login in Codex. If a website or another person gave you this code, cancel."
++            "  Continue only if you started this login in Modex. If a website or another person gave you this code, cancel."
+                 .dim()
+                 .into(),
+         );
+diff --git a/codex-rs/tui/src/onboarding/bedrock.rs b/codex-rs/tui/src/onboarding/bedrock.rs
+index 59c77de..707936f 100644
+--- a/codex-rs/tui/src/onboarding/bedrock.rs
++++ b/codex-rs/tui/src/onboarding/bedrock.rs
+@@ -359,9 +359,9 @@ impl BedrockState {
+         let mut footer = Vec::new();
+         match &self.view {
+             BedrockView::GovCloudWarning(_) => {
+-                lines = vec!["Using Codex with AWS GovCloud".bold().into(), "".into()];
++                lines = vec!["Using Modex with AWS GovCloud".bold().into(), "".into()];
+                 lines.push(Line::from(vec![
+-                    "You are using Codex with AWS GovCloud. Please ensure you or your administrator have read the ".into(),
++                    "You are using Modex with AWS GovCloud. Please ensure you or your administrator have read the ".into(),
+                     "application configuration and security guidance"
+                         .cyan()
+                         .underlined(),
+@@ -450,7 +450,7 @@ impl BedrockState {
+             }
+             BedrockView::EnvironmentInstructions => {
+                 lines.push(
+-                    "  Export AWS credentials, then run `codex --no-daemon` in that shell.".into(),
++                    "  Export AWS credentials, then run `modex --no-daemon` in that shell.".into(),
+                 );
+                 lines.push("".into());
+                 lines.push(Line::from(vec![
+diff --git a/codex-rs/tui/src/onboarding/gcp.rs b/codex-rs/tui/src/onboarding/gcp.rs
+index 45cb9f5..96bf87e 100644
+--- a/codex-rs/tui/src/onboarding/gcp.rs
++++ b/codex-rs/tui/src/onboarding/gcp.rs
+@@ -71,7 +71,7 @@ impl GcpState {
+                 Some((&self.location, "  Location (optional): ", "global")),
+             ),
+             GcpView::Credentials => (
+-                "Enter an absolute file path on the host running Codex, or press Enter to use Application Default Credentials (ADC).",
++                "Enter an absolute file path on the host running Modex, or press Enter to use Application Default Credentials (ADC).",
+                 Some((&self.credential_file, "  Credential file (optional): ", "")),
+             ),
+             GcpView::Configuring(_) => ("Validating credentials and saving configuration…", None),
+diff --git a/codex-rs/tui/src/onboarding/mod.rs b/codex-rs/tui/src/onboarding/mod.rs
+index 1ac1035..d44fa88 100644
+--- a/codex-rs/tui/src/onboarding/mod.rs
++++ b/codex-rs/tui/src/onboarding/mod.rs
+@@ -18,4 +18,4 @@ pub(crate) use trust_directory::TrustCancelAction;
+ mod welcome;
+ 
+ pub(crate) const SETUP_CONNECTION_LOST: &str =
+-    "Codex lost its connection during setup. Restart Codex to continue.";
++    "Modex lost its connection during setup. Restart Modex to continue.";
+diff --git a/codex-rs/tui/src/onboarding/trust_directory.rs b/codex-rs/tui/src/onboarding/trust_directory.rs
+index 4ed508c..2a616df 100644
+--- a/codex-rs/tui/src/onboarding/trust_directory.rs
++++ b/codex-rs/tui/src/onboarding/trust_directory.rs
+@@ -68,7 +68,7 @@ impl WidgetRef for &TrustDirectoryWidget {
+                  Trusted project folders can still contribute settings. Skills still load, \
+                  and tools follow your permission settings. Opening will not change saved trust."
+             } else {
+-                "Trust this folder? Codex can read, edit, and run files here, subject to \
++                "Trust this folder? Modex can read, edit, and run files here, subject to \
+                  your permission settings. Folder settings can run code automatically, \
+                  even without a model request. Continue only if you trust these files. \
+                  Your trust decision will be saved."
+diff --git a/codex-rs/tui/src/onboarding/welcome.rs b/codex-rs/tui/src/onboarding/welcome.rs
+index 127cdfb..9d14945 100644
+--- a/codex-rs/tui/src/onboarding/welcome.rs
++++ b/codex-rs/tui/src/onboarding/welcome.rs
+@@ -133,7 +133,7 @@ impl WidgetRef for &WelcomeWidget {
+         lines.push(Line::from(vec![
+             "  ".into(),
+             "Welcome to ".into(),
+-            "Codex".bold(),
++            "Modex".bold(),
+             ", OpenAI's command-line coding agent".into(),
+         ]));
+ 
+diff --git a/codex-rs/tui/src/permission_discovery.rs b/codex-rs/tui/src/permission_discovery.rs
+index 91153c6..ced8905 100644
+--- a/codex-rs/tui/src/permission_discovery.rs
++++ b/codex-rs/tui/src/permission_discovery.rs
+@@ -173,7 +173,7 @@ fn discovery_error(error: TypedRequestError) -> String {
+                     || source.message.contains("configRequirements/read")
+                     || source.message.contains("config/read"))))
+     {
+-        return "This server does not support permission discovery. Upgrade the Codex server to use this menu.".to_string();
++        return "This server does not support permission discovery. Upgrade the Modex server to use this menu.".to_string();
+     }
+     format!("Failed to load permissions: {error}")
+ }
+diff --git a/codex-rs/tui/src/realtime_call.rs b/codex-rs/tui/src/realtime_call.rs
+index 99dd6f0..10a575d 100644
+--- a/codex-rs/tui/src/realtime_call.rs
++++ b/codex-rs/tui/src/realtime_call.rs
+@@ -127,7 +127,7 @@ impl Client {
+                 cloud
+                     .matches_voice_login(&account_id, &auth.get_token()?)
+                     .await,
+-                "The Cloud account changed. Reopen Codex to use voice."
++                "The Cloud account changed. Reopen Modex to use voice."
+             );
+         }
+         request.redirect_policy = ClientRedirectPolicy::Reject;
+diff --git a/codex-rs/tui/src/recap/mod.rs b/codex-rs/tui/src/recap/mod.rs
+index 14330a4..7d7cabf 100644
+--- a/codex-rs/tui/src/recap/mod.rs
++++ b/codex-rs/tui/src/recap/mod.rs
+@@ -78,7 +78,7 @@ impl ChatWidget {
+         }
+         Some(SelectionItem {
+             name: format!("Watch {YEAR} recap"),
+-            description: Some("Your year in Codex".into()),
++            description: Some("Your year in Modex".into()),
+             actions: vec![Box::new(|tx| tx.send(AppEvent::YearRecap(Action::Replay)))],
+             dismiss_on_select: true,
+             ..Default::default()
+@@ -160,7 +160,7 @@ impl ChatWidget {
+     fn offer_year_recap(&mut self) {
+         self.year_recap = Some(State::Offered);
+         self.bottom_pane.set_inline_banner(Some(ActionableBanner {
+-            title: format!("Your {YEAR} Codex Recap"),
++            title: format!("Your {YEAR} Modex Recap"),
+             arrow_navigation: true,
+             actions: vec![
+                 SelectionItem {
+diff --git a/codex-rs/tui/src/recap/player.rs b/codex-rs/tui/src/recap/player.rs
+index 05657e3..3806560 100644
+--- a/codex-rs/tui/src/recap/player.rs
++++ b/codex-rs/tui/src/recap/player.rs
+@@ -62,7 +62,7 @@ impl Loading {
+         let top = view.top + 1 + view.height.saturating_sub(3 + gap * 2) / 2;
+         if time < TITLE_SECONDS {
+             out.line(x, top, "1;38;2;234;176;109", &super::YEAR.to_string())?;
+-            out.line(x, top + 1 + gap, "1;38;2;250;239;211", "Codex Recap")?;
++            out.line(x, top + 1 + gap, "1;38;2;250;239;211", "Modex Recap")?;
+             let subtitle = "Based on sessions saved on this device.";
+             let lines = textwrap::wrap(subtitle, view.width.saturating_sub(2 * margin).max(1));
+             let row = top + 2 + 2 * gap;
+diff --git a/codex-rs/tui/src/session_archive_commands.rs b/codex-rs/tui/src/session_archive_commands.rs
+index 5e5499e..9576fae 100644
+--- a/codex-rs/tui/src/session_archive_commands.rs
++++ b/codex-rs/tui/src/session_archive_commands.rs
+@@ -86,7 +86,7 @@ pub async fn run_session_archive_command(
+     target: String,
+     options: SessionArchiveCommandOptions,
+ ) -> Result<String> {
+-    let codex_home = find_codex_home().wrap_err("failed to find Codex home")?;
++    let codex_home = find_codex_home().wrap_err("failed to find Modex home")?;
+     let mut app_server =
+         start_app_server_for_session_command(options, codex_home.to_path_buf()).await?;
+     run_session_archive_action_with_app_server(
+diff --git a/codex-rs/tui/src/session_queue_commands.rs b/codex-rs/tui/src/session_queue_commands.rs
+index 255c6b8..35bac1b 100644
+--- a/codex-rs/tui/src/session_queue_commands.rs
++++ b/codex-rs/tui/src/session_queue_commands.rs
+@@ -42,7 +42,7 @@ pub async fn run_session_queue_command(
+             "--no-daemon cannot be used with codex queue. Queuing must discover the shared server to avoid writing through a separate server."
+         ));
+     }
+-    let codex_home = find_codex_home().wrap_err("failed to find Codex home")?;
++    let codex_home = find_codex_home().wrap_err("failed to find Modex home")?;
+     let explicit_remote = options.explicit_remote_endpoint.is_some();
+     let mut app_server =
+         start_app_server_for_session_command(options, codex_home.to_path_buf()).await?;
+diff --git a/codex-rs/tui/src/session_resume.rs b/codex-rs/tui/src/session_resume.rs
+index 79af52b..3b83a2a 100644
+--- a/codex-rs/tui/src/session_resume.rs
++++ b/codex-rs/tui/src/session_resume.rs
+@@ -58,7 +58,7 @@ pub(crate) async fn validate_resume_target(
+         let parent_hint = thread
+             .parent_thread_id
+             .map_or_else(String::new, |parent_id| {
+-                format!("\nResume its parent session instead: codex resume {parent_id}")
++                format!("\nResume its parent session instead: modex resume {parent_id}")
+             });
+         color_eyre::eyre::bail!("Cannot resume a Guardian review thread.{parent_hint}");
+     }
+diff --git a/codex-rs/tui/src/slash_command.rs b/codex-rs/tui/src/slash_command.rs
+index 88509da..8d6595a 100644
+--- a/codex-rs/tui/src/slash_command.rs
++++ b/codex-rs/tui/src/slash_command.rs
+@@ -99,10 +99,10 @@ impl SlashCommand {
+     /// User-visible description shown in the popup.
+     pub fn description(self) -> &'static str {
+         match self {
+-            SlashCommand::Config => "configure Codex preferences",
++            SlashCommand::Config => "configure Modex preferences",
+             SlashCommand::Feedback => "send logs to maintainers or save a ZIP",
+             SlashCommand::New => "start a new chat during a conversation",
+-            SlashCommand::Init => "create an AGENTS.md file with instructions for Codex",
++            SlashCommand::Init => "create an AGENTS.md file with instructions for Modex",
+             SlashCommand::Compact => "summarize conversation to prevent hitting the context limit",
+             SlashCommand::Recap => "summarize the current conversation now",
+             SlashCommand::Review => "review my current changes and find issues",
+@@ -114,7 +114,7 @@ impl SlashCommand {
+             SlashCommand::Fork => "fork the current chat",
+             SlashCommand::Worktree => "start or continue a conversation in a new worktree",
+             SlashCommand::App => "continue this session in the Desktop app",
+-            SlashCommand::Quit | SlashCommand::Exit => "exit Codex",
++            SlashCommand::Quit | SlashCommand::Exit => "exit Modex",
+             SlashCommand::Copy => "copy the last response or part of it",
+             SlashCommand::Export => "export the conversation as markdown",
+             SlashCommand::Raw => "toggle raw scrollback mode for copy-friendly terminal selection",
+@@ -124,7 +124,7 @@ impl SlashCommand {
+             SlashCommand::Phone => "show battery, temperature, memory and storage",
+             SlashCommand::Diff => "show git diff (including untracked files)",
+             SlashCommand::Mention => "mention a file",
+-            SlashCommand::Skills => "use skills to improve how Codex performs specific tasks",
++            SlashCommand::Skills => "use skills to improve how Modex performs specific tasks",
+             SlashCommand::Import => "import setup, this project, and recent chats from Claude Code",
+             SlashCommand::Hooks => "view and manage lifecycle hooks",
+             SlashCommand::Daemon => "Manage the local background server",
+@@ -157,7 +157,7 @@ impl SlashCommand {
+             SlashCommand::Agents => "open the agent command center",
+             SlashCommand::MultiAgents => "switch between this session's subagents",
+             SlashCommand::Side | SlashCommand::Btw => "start a side conversation",
+-            SlashCommand::Permissions => "choose what Codex is allowed to do",
++            SlashCommand::Permissions => "choose what Modex is allowed to do",
+             SlashCommand::Keymap => "remap TUI shortcuts",
+             SlashCommand::Vim => "toggle Vim mode for the composer",
+             SlashCommand::ElevateSandbox => "set up elevated agent sandbox",
+@@ -169,7 +169,7 @@ impl SlashCommand {
+             }
+             SlashCommand::Apps => "manage apps",
+             SlashCommand::Plugins => "browse plugins",
+-            SlashCommand::Logout => "log out of Codex",
++            SlashCommand::Logout => "log out of Modex",
+             SlashCommand::Rollout => "print the rollout file path",
+             SlashCommand::TestApproval => "test approval request",
+         }
+diff --git a/codex-rs/tui/src/startup_draft.rs b/codex-rs/tui/src/startup_draft.rs
+index 2d233d0..bd3ca54 100644
+--- a/codex-rs/tui/src/startup_draft.rs
++++ b/codex-rs/tui/src/startup_draft.rs
+@@ -662,7 +662,7 @@ fn startup_draft_bottom_pane(
+             frame_requester,
+             has_input_focus: true,
+             enhanced_keys_supported,
+-            placeholder_text: "Ask Codex to do anything".to_string(),
++            placeholder_text: "Ask Modex to do anything".to_string(),
+             disable_paste_burst: false,
+             animations_enabled: crate::system_motion::mode() == crate::motion::MotionMode::Animated,
+             effects: Default::default(),
+diff --git a/codex-rs/tui/src/startup_draft_handoff.rs b/codex-rs/tui/src/startup_draft_handoff.rs
+index d09204b..ca6c526 100644
+--- a/codex-rs/tui/src/startup_draft_handoff.rs
++++ b/codex-rs/tui/src/startup_draft_handoff.rs
+@@ -44,7 +44,7 @@ impl StartupDraftPump {
+             if tokio::time::Instant::now() >= deadline {
+                 return Err(io::Error::new(
+                     io::ErrorKind::TimedOut,
+-                    "Timed out waiting for terminal input to finish. Restart Codex and paste after startup.",
++                    "Timed out waiting for terminal input to finish. Restart Modex and paste after startup.",
+                 ));
+             }
+             self.run_until(
+diff --git a/codex-rs/tui/src/startup_orchestration.rs b/codex-rs/tui/src/startup_orchestration.rs
+index 61e1632..b88c622 100644
+--- a/codex-rs/tui/src/startup_orchestration.rs
++++ b/codex-rs/tui/src/startup_orchestration.rs
+@@ -83,7 +83,7 @@ pub(super) async fn run_main_inner(
+         }
+         if cli.fork_picker || cli.fork_last {
+             return Err(std::io::Error::other(
+-                "`codex fork --worktree` requires an explicit session ID",
++                "`modex fork --worktree` requires an explicit session ID",
+             ));
+         }
+     }
+@@ -225,7 +225,7 @@ pub(super) async fn run_main_inner(
+             && override_usage.contains("log_dir")
+             && let Some(mut hint) = startup_recovery::take_migration_hint()
+         {
+-            hint.push_str(" If logs stay in the old folder, restart the Codex background server.");
++            hint.push_str(" If logs stay in the old folder, restart the Modex background server.");
+             startup_recovery::remember_migration_hint(hint);
+         }
+         if hint_on_stderr {
+diff --git a/codex-rs/tui/src/status/card.rs b/codex-rs/tui/src/status/card.rs
+index 2420fcb..565feda 100644
+--- a/codex-rs/tui/src/status/card.rs
++++ b/codex-rs/tui/src/status/card.rs
+@@ -760,7 +760,7 @@ impl StatusReport {
+                     (None, None) => "ChatGPT".to_string(),
+                 },
+                 StatusAccountDisplay::ApiKey => {
+-                    "API key configured (run codex login to use ChatGPT)".to_string()
++                    "API key configured (run modex login to use ChatGPT)".to_string()
+                 }
+             });
+ 
+diff --git a/codex-rs/tui/src/status/remote_connection.rs b/codex-rs/tui/src/status/remote_connection.rs
+index 613f4d1..7ccc1ff 100644
+--- a/codex-rs/tui/src/status/remote_connection.rs
++++ b/codex-rs/tui/src/status/remote_connection.rs
+@@ -57,7 +57,7 @@ pub(crate) fn server_version_notice(client: &str, server: Option<&str>) -> Optio
+         ServerVersionNoticeKind::Different => "different from",
+     };
+     Some(format!(
+-        "A background Codex service is running v{server}, {comparison} your Codex CLI v{client}."
++        "A background Modex service is running v{server}, {comparison} your Modex CLI v{client}."
+     ))
+ }
+ 
+diff --git a/codex-rs/tui/src/system_sleep/linux.rs b/codex-rs/tui/src/system_sleep/linux.rs
+index fb22fba..e57b106 100644
+--- a/codex-rs/tui/src/system_sleep/linux.rs
++++ b/codex-rs/tui/src/system_sleep/linux.rs
+@@ -180,7 +180,7 @@ async fn observe(sender: &SystemSleepSender, generation: u64) -> zbus::Result<()
+                 "Inhibit",
+                 &(
+                     "sleep",
+-                    "Codex",
++                    "Modex",
+                     "Record active voice sessions before system sleep",
+                     "delay",
+                 ),
+diff --git a/codex-rs/tui/src/terminal_capabilities/images.rs b/codex-rs/tui/src/terminal_capabilities/images.rs
+index d08e6f0..8861842 100644
+--- a/codex-rs/tui/src/terminal_capabilities/images.rs
++++ b/codex-rs/tui/src/terminal_capabilities/images.rs
+@@ -84,16 +84,16 @@ impl PetImageUnsupportedReason {
+     fn message(self) -> &'static str {
+         match self {
+             Self::RequiresVirtualPlacement => {
+-                "Pets are unavailable in this tmux pane. Use fullscreen Codex with allow-passthrough all, or run Codex outside tmux."
++                "Pets are unavailable in this tmux pane. Use fullscreen Modex with allow-passthrough all, or run Modex outside tmux."
+             }
+             Self::UnsafePanePlacement => {
+-                "Pets are disabled in Zellij. Terminal images don’t stay reliably pane-local in Zellij. Run Codex outside Zellij to use pets."
++                "Pets are disabled in Zellij. Terminal images don’t stay reliably pane-local in Zellij. Run Modex outside Zellij to use pets."
+             }
+             Self::UpgradeRequired => {
+                 "Pets require iTerm2 3.6 or newer. Upgrade iTerm2 to use terminal pets."
+             }
+             Self::Terminal => {
+-                "Pets aren’t available in this terminal. Terminal pets need image support, and this terminal environment doesn’t expose a supported image protocol. Try a terminal with Kitty graphics or Sixel support, or run Codex outside tmux."
++                "Pets aren’t available in this terminal. Terminal pets need image support, and this terminal environment doesn’t expose a supported image protocol. Try a terminal with Kitty graphics or Sixel support, or run Modex outside tmux."
+             }
+         }
+     }
+diff --git a/codex-rs/tui/src/tooltips.rs b/codex-rs/tui/src/tooltips.rs
+index 83491b2..932d83d 100644
+--- a/codex-rs/tui/src/tooltips.rs
++++ b/codex-rs/tui/src/tooltips.rs
+@@ -19,9 +19,9 @@ const ANNOUNCEMENT_TIP_URL: &str =
+ const IS_MACOS: bool = cfg!(target_os = "macos");
+ const IS_WINDOWS: bool = cfg!(target_os = "windows");
+ 
+-const WINDOWS_APP_TOOLTIP: &str = "Use the **desktop app**. Install it from https://chatgpt.com/codex?app-landing-page=true and run `codex app`.";
++const WINDOWS_APP_TOOLTIP: &str = "Use the **desktop app**. Install it from https://chatgpt.com/codex?app-landing-page=true and run `modex app`.";
+ const MACOS_APP_TOOLTIP: &str =
+-    "Use the **desktop app**. Run `codex app` to open it. It installs automatically if needed.";
++    "Use the **desktop app**. Run `modex app` to open it. It installs automatically if needed.";
+ const LINUX_APP_TOOLTIP: &str = "Use the **desktop app**. Install it from https://learn.chatgpt.com/docs/linux/linux-app and run `chatgpt`.";
+ 
+ const RAW_TOOLTIPS: &str = include_str!("../assets/tooltips.txt");
