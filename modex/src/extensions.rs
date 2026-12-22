@@ -1,14 +1,11 @@
-//! Native extensions with the Dibs C ABI:
-//! `dibs_extension_name`, `dibs_extension_desc` and `dibs_extension_exec`.
-//!
-//! An extension runs inside Modex with all of its permissions, so nothing is
-//! loaded until the user enables it by name.
+//! Native extensions with the Dibs C ABI.
 
 use std::ffi::CStr;
 use std::ffi::CString;
 use std::ffi::c_char;
 use std::ffi::c_void;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use std::process::Command;
 
 type TextFn = unsafe extern "C" fn() -> *const c_char;
 type ExecFn = unsafe extern "C" fn(*const c_char) -> *const c_char;
@@ -41,8 +38,55 @@ fn valid(file: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// Every `<name>.so` in the extensions folder, without loading any of them.
+fn newer(source: &Path, output: &Path) -> bool {
+    match (std::fs::metadata(source).and_then(|m| m.modified()), std::fs::metadata(output).and_then(|m| m.modified())) {
+        (Ok(src), Ok(dst)) => src > dst,
+        (Ok(_), Err(_)) => true,
+        _ => false,
+    }
+}
+
+/// Compile extension sources before the loader scans libraries. A failed build
+/// leaves the previous `.so` in place, so one bad edit does not break Modex.
+fn compile_sources() {
+    let folder = dir();
+    let Ok(entries) = std::fs::read_dir(&folder) else { return };
+    for entry in entries.flatten() {
+        let source = entry.path();
+        if source.extension().and_then(|x| x.to_str()) != Some("cpp") { continue; }
+        let Some(stem) = source.file_stem().and_then(|x| x.to_str()) else { continue };
+        if !valid(stem) { continue; }
+        let output = folder.join(format!("{stem}.so"));
+        if output.exists() && !newer(&source, &output) { continue; }
+
+        let temporary = folder.join(format!(".{stem}.so.tmp"));
+        let result = Command::new("clang++")
+            .args(["-std=c++17", "-shared", "-fPIC", "-O2"])
+            .arg(&source)
+            .arg("-o")
+            .arg(&temporary)
+            .output();
+        match result {
+            Ok(result) if result.status.success() => {
+                if let Err(err) = std::fs::rename(&temporary, &output) {
+                    eprintln!("[Modex] cannot install {stem}.so: {err}");
+                } else {
+                    eprintln!("[Modex] compiled extension: {stem}");
+                }
+            }
+            Ok(result) => {
+                let _ = std::fs::remove_file(&temporary);
+                let detail = String::from_utf8_lossy(&result.stderr);
+                eprintln!("[Modex] failed to compile {stem}.cpp:\n{detail}");
+            }
+            Err(err) => eprintln!("[Modex] cannot run clang++ for {stem}.cpp: {err}"),
+        }
+    }
+}
+
+/// Every `<name>.so` in the extensions folder, compiling newer sources first.
 pub fn available() -> Vec<String> {
+    compile_sources();
     let mut files: Vec<String> = std::fs::read_dir(dir())
         .into_iter()
         .flatten()
@@ -73,13 +117,11 @@ pub fn set_enabled(file: &str, on: bool) -> Result<(), String> {
     }
     let mut list = enabled();
     list.retain(|name| name != file);
-    if on {
-        list.push(file.to_string());
-    }
+    if on { list.push(file.to_string()); }
     std::fs::write(base_dir().join("enabled"), list.join("\n")).map_err(|err| err.to_string())
 }
 
-/// Loads the enabled extensions. Libraries stay loaded until Modex exits.
+/// Loads enabled extensions after compiling any new or changed source files.
 pub fn load_enabled() -> Vec<Extension> {
     let available = available();
     enabled()
@@ -92,25 +134,15 @@ pub fn load_enabled() -> Vec<Extension> {
 fn load(file: String) -> Result<Extension, String> {
     let path = dir().join(format!("{file}.so"));
     let path = CString::new(path.into_os_string().into_encoded_bytes()).map_err(|e| e.to_string())?;
-    // SAFETY: the path is a NUL-terminated string. Loading runs the library's
-    // initializers, which the user accepted by enabling it.
     let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_LOCAL) };
-    if handle.is_null() {
-        return Err(format!("{file}: cannot load"));
-    }
+    if handle.is_null() { return Err(format!("{file}: cannot load")); }
     let symbol = |name: &CStr| -> Result<*mut c_void, String> {
-        // SAFETY: `handle` is a live library handle and `name` is NUL-terminated.
         let pointer = unsafe { libc::dlsym(handle, name.as_ptr()) };
-        if pointer.is_null() {
-            Err(format!("{file}: missing {name:?}"))
-        } else {
-            Ok(pointer)
-        }
+        if pointer.is_null() { Err(format!("{file}: missing {name:?}")) } else { Ok(pointer) }
     };
     let name = symbol(c"dibs_extension_name")?;
     let description = symbol(c"dibs_extension_desc")?;
     let exec = symbol(c"dibs_extension_exec")?;
-    // SAFETY: the Dibs extension ABI defines these three signatures.
     let (name, description, exec) = unsafe {
         (
             std::mem::transmute::<*mut c_void, TextFn>(name),
@@ -118,34 +150,18 @@ fn load(file: String) -> Result<Extension, String> {
             std::mem::transmute::<*mut c_void, ExecFn>(exec),
         )
     };
-    // SAFETY: the ABI returns NUL-terminated strings owned by the library.
     let (name, description) = unsafe { (text(name()), text(description())) };
-    Ok(Extension {
-        file,
-        name,
-        description,
-        exec,
-    })
+    Ok(Extension { file, name, description, exec })
 }
 
-/// # Safety
-/// `pointer` must be null or point to a NUL-terminated string.
 unsafe fn text(pointer: *const c_char) -> String {
-    if pointer.is_null() {
-        String::new()
-    } else {
-        // SAFETY: guaranteed by the caller.
-        unsafe { CStr::from_ptr(pointer) }
-            .to_string_lossy()
-            .into_owned()
-    }
+    if pointer.is_null() { String::new() }
+    else { unsafe { CStr::from_ptr(pointer) }.to_string_lossy().into_owned() }
 }
 
 impl Extension {
     pub fn call(&self, arguments: &str) -> Result<String, String> {
         let arguments = CString::new(arguments).map_err(|err| err.to_string())?;
-        // SAFETY: the ABI takes a NUL-terminated JSON string and returns one
-        // owned by the library; it is copied before the next call.
         Ok(unsafe { text((self.exec)(arguments.as_ptr())) })
     }
 }
