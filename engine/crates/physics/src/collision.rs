@@ -1,6 +1,6 @@
 //! C2: broadphase and narrowphase. Detection only; response is C3.
 
-use crate::{cross, RigidBody};
+use crate::{capsule, cross, RigidBody};
 use engine_core::Vec3;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -8,6 +8,8 @@ pub enum Shape {
     /// Uses `RigidBody::radius`.
     Sphere,
     Box { half: Vec3 },
+    /// Local Y segment, rounded by `RigidBody::radius`.
+    Capsule { half_height: f32 },
     /// Infinite solid below `dot(normal, p) == offset`; always static.
     Plane { normal: Vec3, offset: f32 },
 }
@@ -40,6 +42,11 @@ pub fn broadphase(bodies: &[RigidBody]) -> Vec<(usize, usize)> {
                 }
                 e
             }
+            Shape::Capsule { half_height } => {
+                let [p, q] = capsule::ends(b, half_height);
+                let d = (q - p) * 0.5;
+                Vec3::new(d.x.abs() + b.radius, d.y.abs() + b.radius, d.z.abs() + b.radius)
+            }
             Shape::Plane { .. } => {
                 planes.push(i);
                 continue;
@@ -70,7 +77,7 @@ pub fn broadphase(bodies: &[RigidBody]) -> Vec<(usize, usize)> {
 
 /// Append the contacts between bodies `i` and `j`.
 pub fn collide(bodies: &[RigidBody], i: usize, j: usize, out: &mut Vec<Contact>) {
-    use Shape::{Box as B, Plane as P, Sphere as S};
+    use Shape::{Box as B, Capsule as C, Plane as P, Sphere as S};
     let (x, y) = (&bodies[i], &bodies[j]);
     let mut add = |a: usize, b: usize, normal: Vec3, point: Vec3, depth: f32| {
         out.push(Contact { a, b, normal, point, depth })
@@ -112,7 +119,28 @@ pub fn collide(bodies: &[RigidBody], i: usize, j: usize, out: &mut Vec<Contact>)
                 add(i, j, n, point, depth);
             }
         }
+        (C { half_height }, S) => {
+            if let Some((n, point, depth)) = capsule::sphere(x, half_height, y) {
+                add(i, j, n, point, depth);
+            }
+        }
+        (C { half_height: a }, C { half_height: b }) => {
+            for (n, point, depth) in capsule::capsules(x, a, y, b) {
+                add(i, j, n, point, depth);
+            }
+        }
+        (P { normal, offset }, C { half_height }) => {
+            for (n, point, depth) in capsule::plane(y, half_height, normal, offset) {
+                add(i, j, n, point, depth);
+            }
+        }
+        (B { half }, C { half_height }) => {
+            for (n, point, depth) in capsule::boxed(x, half, y, half_height) {
+                add(i, j, n, point, depth);
+            }
+        }
         (S, P { .. }) | (B { .. }, P { .. }) | (S, B { .. }) => collide(bodies, j, i, out),
+        (C { .. }, P { .. }) | (C { .. }, B { .. }) | (S, C { .. }) => collide(bodies, j, i, out),
         (P { .. }, P { .. }) => {}
     }
 }
@@ -136,7 +164,7 @@ fn vertices(b: &RigidBody, h: Vec3) -> [Vec3; 8] {
     v
 }
 
-fn box_sphere(b: &RigidBody, h: Vec3, s: &RigidBody) -> Option<(Vec3, Vec3, f32)> {
+pub(crate) fn box_sphere(b: &RigidBody, h: Vec3, s: &RigidBody) -> Option<(Vec3, Vec3, f32)> {
     let c = b.transform.position;
     let p = b.orientation.conjugate().rotate(s.transform.position - c);
     let q = Vec3::new(p.x.clamp(-h.x, h.x), p.y.clamp(-h.y, h.y), p.z.clamp(-h.z, h.z));

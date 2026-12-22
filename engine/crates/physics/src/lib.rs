@@ -1,9 +1,11 @@
+mod capsule;
 mod collision;
 mod math;
 mod solver;
 
 pub use collision::{broadphase, collide, Contact, Shape};
 
+pub use capsule::RayHit;
 pub use math::{cross, Quat};
 
 use engine_core::{EntityId, Transform, Vec3};
@@ -73,6 +75,13 @@ impl RigidBody {
     pub fn set_box(&mut self, half: Vec3) {
         self.shape = Shape::Box { half };
         self.set_box_inertia(half);
+    }
+
+    /// Turn the body into a capsule; inertia is approximated by its bounding box.
+    pub fn set_capsule(&mut self, radius: f32, half_height: f32) {
+        self.radius = radius;
+        self.shape = Shape::Capsule { half_height };
+        self.set_box_inertia(Vec3::new(radius, half_height + radius, radius));
     }
 
     /// Use the inertia of a solid box with these half extents.
