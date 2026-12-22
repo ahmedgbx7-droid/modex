@@ -1,0 +1,1598 @@
+diff --git a/codex-rs/Cargo.toml b/codex-rs/Cargo.toml
+index acf1b40..b822399 100644
+--- a/codex-rs/Cargo.toml
++++ b/codex-rs/Cargo.toml
+@@ -81,6 +81,7 @@ members = [
+     "ext/queue",
+     "ext/skills",
+     "ext/web-search",
++    "ext/modex",
+     "external-agent-migration",
+     "keyring-store",
+     "file-search",
+@@ -279,6 +280,7 @@ codex-mermaid = { path = "mermaid" }
+ codex-message-history = { path = "message-history" }
+ codex-memories-extension = { path = "ext/memories" }
+ codex-web-search-extension = { path = "ext/web-search" }
++codex-modex = { path = "ext/modex" }
+ codex-memories-read = { path = "memories/read" }
+ codex-memories-write = { path = "memories/write" }
+ codex-mcp = { path = "codex-mcp" }
+diff --git a/codex-rs/app-server/Cargo.toml b/codex-rs/app-server/Cargo.toml
+index a050343..3e93026 100644
+--- a/codex-rs/app-server/Cargo.toml
++++ b/codex-rs/app-server/Cargo.toml
+@@ -25,6 +25,7 @@ doctest = false
+ workspace = true
+ 
+ [dependencies]
++codex-modex = { workspace = true }
+ codex-app-server-remote-client = { workspace = true }
+ codex-agent-message-board-host = { workspace = true }
+ codex-utils-process = { workspace = true }
+diff --git a/codex-rs/app-server/src/extensions.rs b/codex-rs/app-server/src/extensions.rs
+index cd97548..cf27064 100644
+--- a/codex-rs/app-server/src/extensions.rs
++++ b/codex-rs/app-server/src/extensions.rs
+@@ -125,6 +125,7 @@ pub(crate) fn thread_extensions(
+     }
+     codex_guardian_v2::install(&mut builder, auth_manager.clone(), thread_manager);
+     codex_memories_extension::install(&mut builder, codex_otel::global());
++    codex_modex::install(&mut builder);
+     codex_mcp_extension::install(&mut builder);
+     codex_mcp_extension::install_plugins(&mut builder, environment_manager);
+     codex_web_search_extension::install(&mut builder, auth_manager.clone());
+diff --git a/codex-rs/tui/Cargo.toml b/codex-rs/tui/Cargo.toml
+index 8ce1809..a33304c 100644
+--- a/codex-rs/tui/Cargo.toml
++++ b/codex-rs/tui/Cargo.toml
+@@ -22,6 +22,7 @@ doctest = false
+ workspace = true
+ 
+ [dependencies]
++codex-modex = { workspace = true }
+ codex-build-info = { workspace = true }
+ anyhow = { workspace = true }
+ axum = { workspace = true, default-features = false, features = ["http1", "tokio"] }
+diff --git a/codex-rs/tui/src/bottom_pane/chat_composer.rs b/codex-rs/tui/src/bottom_pane/chat_composer.rs
+index be20084..3933471 100644
+--- a/codex-rs/tui/src/bottom_pane/chat_composer.rs
++++ b/codex-rs/tui/src/bottom_pane/chat_composer.rs
+@@ -4997,6 +4997,21 @@ impl ChatComposer {
+                 Line::from(vec![placeholder]).render(textarea_rect.inner(Margin::new(0, 0)), buf);
+             }
+         }
++        // Modex mark at the right edge of the input box (a Nerd Font book glyph).
++        // Set MODEX_ICON to another character, or to nothing to hide it.
++        if state.scroll == 0
++            && !textarea_rect.is_empty()
++            && textarea_rect.right() < composer_rect.right()
++        {
++            let icon = std::env::var("MODEX_ICON").unwrap_or_else(|_| "\u{f02d}".to_string());
++            let icon: String = icon.chars().take(1).collect();
++            buf.set_string(
++                composer_rect.right() - 1,
++                textarea_rect.y,
++                icon,
++                Style::default().fg(crate::style::accent_color()),
++            );
++        }
+         // The reserved right margin indicates hidden rows without changing wrapping.
+         if options.max_height.is_some()
+             && self.draft.input_enabled
+@@ -5160,7 +5175,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -5214,7 +5229,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_footer_hint_override(Some(vec![("K".to_string(), "label".to_string())]));
+@@ -5252,7 +5267,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_footer_hint_override(Some(vec![("K".to_string(), "label".to_string())]));
+@@ -5301,7 +5316,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             enhanced_keys_supported,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         setup(&mut composer);
+@@ -5482,7 +5497,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         let area = Rect::new(0, 0, 40, 5);
+@@ -5504,7 +5519,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_status_line_enabled(/*enabled*/ true);
+@@ -5563,7 +5578,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_text_content_with_mention_bindings(
+@@ -5591,7 +5606,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_text_content_with_mention_bindings(
+@@ -5642,7 +5657,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_text_content_with_mention_bindings(
+@@ -5682,7 +5697,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         let url = "https://github.com/openai/codex/pull/20252";
+@@ -5788,7 +5803,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -5817,7 +5832,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -6086,7 +6101,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -6115,7 +6130,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_vim_enabled(/*enabled*/ true);
+@@ -6166,7 +6181,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ true,
+         );
+         composer.set_vim_enabled(/*enabled*/ true);
+@@ -6195,7 +6210,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ true,
+         );
+         composer.set_vim_enabled(/*enabled*/ true);
+@@ -6227,7 +6242,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ true,
+         );
+         composer.set_collaboration_modes_enabled(/*enabled*/ true);
+@@ -6270,7 +6285,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ true,
+         );
+         composer.set_vim_enabled(/*enabled*/ true);
+@@ -6298,7 +6313,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ true,
+         );
+         composer.set_vim_enabled(/*enabled*/ true);
+@@ -6323,7 +6338,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -6370,7 +6385,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -6438,7 +6453,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -6471,7 +6486,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_steer_enabled(/*enabled*/ true);
+@@ -6506,7 +6521,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_steer_enabled(/*enabled*/ true);
+@@ -6537,7 +6552,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_steer_enabled(/*enabled*/ true);
+@@ -6565,7 +6580,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_vim_enabled(/*enabled*/ true);
+@@ -6599,7 +6614,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ true,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         let area = Rect::new(0, 0, 80, 10);
+@@ -6635,7 +6650,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -6681,7 +6696,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         let remote_image_url = "https://example.com/one.png".to_string();
+@@ -6723,7 +6738,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -6766,7 +6781,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -6806,7 +6821,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_steer_enabled(true);
+@@ -6832,7 +6847,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -6862,7 +6877,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_connectors_enabled(/*enabled*/ true);
+@@ -6906,7 +6921,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_connectors_enabled(/*enabled*/ true);
+@@ -6946,7 +6961,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_text_content("$".to_string(), Vec::new(), Vec::new());
+@@ -7665,7 +7680,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_text_content("$".to_string(), Vec::new(), Vec::new());
+@@ -7703,7 +7718,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_connectors_enabled(/*enabled*/ true);
+@@ -8109,7 +8124,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8354,7 +8369,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8396,7 +8411,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8429,7 +8444,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8472,7 +8487,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8513,7 +8528,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8557,7 +8572,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8606,7 +8621,7 @@ mod tests {
+                 /*has_input_focus*/ true,
+                 sender,
+                 /*enhanced_keys_supported*/ false,
+-                "Ask Codex to do anything".to_string(),
++                "Ask Modex to do anything".to_string(),
+                 /*disable_paste_burst*/ false,
+             );
+             composer.set_plugin_mentions(Some(vec![PluginCapabilitySummary {
+@@ -8659,7 +8674,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8691,7 +8706,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_mentions_v2_enabled(/*enabled*/ true);
+@@ -8727,7 +8742,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8758,7 +8773,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8782,7 +8797,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8816,7 +8831,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8865,7 +8880,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8953,7 +8968,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -8998,7 +9013,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -9028,7 +9043,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -9064,7 +9079,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -9097,7 +9112,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -9128,7 +9143,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -9157,7 +9172,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -9191,7 +9206,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_steer_enabled(true);
+@@ -9219,7 +9234,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_steer_enabled(true);
+@@ -9261,7 +9276,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_steer_enabled(false);
+@@ -9306,7 +9321,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -9347,7 +9362,7 @@ mod tests {
+                 /*has_input_focus*/ true,
+                 sender.clone(),
+                 /*enhanced_keys_supported*/ false,
+-                "Ask Codex to do anything".to_string(),
++                "Ask Modex to do anything".to_string(),
+                 /*disable_paste_burst*/ false,
+             );
+ 
+@@ -9455,7 +9470,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -9492,7 +9507,7 @@ mod tests {
+                 /*has_input_focus*/ true,
+                 sender,
+                 /*enhanced_keys_supported*/ false,
+-                "Ask Codex to do anything".to_string(),
++                "Ask Modex to do anything".to_string(),
+                 /*disable_paste_burst*/ false,
+             );
+             composer.set_pets_command_enabled(/*enabled*/ true);
+@@ -9519,7 +9534,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_service_tier_commands_enabled(/*enabled*/ true);
+@@ -9598,7 +9613,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -9650,7 +9665,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_steer_enabled(true);
+@@ -9703,7 +9718,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.draft.textarea.insert_str("restore me");
+@@ -9741,7 +9756,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_task_running(/*running*/ true);
+@@ -9785,7 +9800,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_queue_submissions(/*queue_submissions*/ true);
+@@ -9821,7 +9836,7 @@ mod tests {
+                 /*has_input_focus*/ true,
+                 sender,
+                 /*enhanced_keys_supported*/ false,
+-                "Ask Codex to do anything".to_string(),
++                "Ask Modex to do anything".to_string(),
+                 /*disable_paste_burst*/ false,
+             );
+             composer.set_task_running(/*running*/ true);
+@@ -9870,7 +9885,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer
+@@ -9906,7 +9921,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_task_running(/*running*/ true);
+@@ -9939,7 +9954,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         let mut keymap = RuntimeKeymap::defaults();
+@@ -9965,7 +9980,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_task_running(/*running*/ true);
+@@ -10003,7 +10018,7 @@ mod tests {
+                 /*has_input_focus*/ true,
+                 sender,
+                 /*enhanced_keys_supported*/ false,
+-                "Ask Codex to do anything".to_string(),
++                "Ask Modex to do anything".to_string(),
+                 /*disable_paste_burst*/ false,
+             );
+             composer.set_task_running(/*running*/ true);
+@@ -10049,7 +10064,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_task_running(/*running*/ true);
+@@ -10079,7 +10094,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -10104,7 +10119,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -10148,7 +10163,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_collaboration_modes_enabled(/*enabled*/ true);
+@@ -10170,7 +10185,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_collaboration_modes_enabled(/*enabled*/ true);
+@@ -10191,7 +10206,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -10223,7 +10238,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -10251,7 +10266,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_task_running(/*running*/ false);
+@@ -10305,7 +10320,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -10355,7 +10370,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_collaboration_modes_enabled(/*enabled*/ true);
+@@ -10393,7 +10408,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -10672,7 +10687,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -10751,7 +10766,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -10828,7 +10843,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -10870,7 +10885,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -10915,7 +10930,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -10952,7 +10967,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11001,7 +11016,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         let path = PathBuf::from("/tmp/image1.png");
+@@ -11039,7 +11054,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11073,7 +11088,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         let remote_image_url = "https://example.com/remote.png".to_string();
+@@ -11107,7 +11122,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         let remote_image_urls = vec![
+@@ -11139,7 +11154,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11194,7 +11209,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_text_content("hello".to_string(), Vec::new(), Vec::new());
+@@ -11276,7 +11291,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11308,7 +11323,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11343,7 +11358,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11368,7 +11383,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11411,7 +11426,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11454,7 +11469,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11497,7 +11512,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11550,7 +11565,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         let path = PathBuf::from("/tmp/image2.png");
+@@ -11589,7 +11604,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         let path = PathBuf::from("/tmp/image_dup.png");
+@@ -11618,7 +11633,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         let path = PathBuf::from("/tmp/image3.png");
+@@ -11661,7 +11676,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11687,7 +11702,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11747,7 +11762,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11810,7 +11825,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11849,7 +11864,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -11886,7 +11901,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12064,7 +12079,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12089,7 +12104,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12128,7 +12143,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12161,7 +12176,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12191,7 +12206,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12233,7 +12248,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12258,7 +12273,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12283,7 +12298,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_collaboration_modes_enabled(/*enabled*/ true);
+@@ -12317,7 +12332,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12361,7 +12376,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_text_content("!git status".to_string(), Vec::new(), Vec::new());
+@@ -12381,7 +12396,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_text_content("!git status".to_string(), Vec::new(), Vec::new());
+@@ -12401,7 +12416,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+         composer.set_text_content("git status".to_string(), Vec::new(), Vec::new());
+@@ -12421,7 +12436,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12449,7 +12464,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12483,7 +12498,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12509,7 +12524,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12536,7 +12551,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12567,7 +12582,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12588,7 +12603,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12613,7 +12628,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12650,7 +12665,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12670,7 +12685,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12715,7 +12730,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+@@ -12752,7 +12767,7 @@ mod tests {
+             /*has_input_focus*/ true,
+             sender,
+             /*enhanced_keys_supported*/ false,
+-            "Ask Codex to do anything".to_string(),
++            "Ask Modex to do anything".to_string(),
+             /*disable_paste_burst*/ false,
+         );
+ 
+diff --git a/codex-rs/tui/src/chatwidget.rs b/codex-rs/tui/src/chatwidget.rs
+index d333995..62df402 100644
+--- a/codex-rs/tui/src/chatwidget.rs
++++ b/codex-rs/tui/src/chatwidget.rs
+@@ -2277,7 +2277,7 @@ impl Drop for ChatWidget {
+     }
+ }
+ 
+-const PLACEHOLDER: &str = "Ask Codex to do anything";
++const PLACEHOLDER: &str = "Ask Modex to do anything";
+ const SIDE_PLACEHOLDER: &str = "Ask a follow-up question";
+ 
+ // Extract the first bold (Markdown) element in the form **...** from `s`.
+diff --git a/codex-rs/tui/src/chatwidget/slash_dispatch.rs b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+index 1071feb..75dd92b 100644
+--- a/codex-rs/tui/src/chatwidget/slash_dispatch.rs
++++ b/codex-rs/tui/src/chatwidget/slash_dispatch.rs
+@@ -609,6 +609,9 @@ impl ChatWidget {
+             SlashCommand::Hooks => {
+                 self.add_hooks_output();
+             }
++            SlashCommand::Dibs => self.add_info_message(crate::modex::tools_text(), None),
++            SlashCommand::Ext => self.add_info_message(crate::modex::extensions_text(""), None),
++            SlashCommand::Phone => self.add_info_message(crate::modex::phone_text(), None),
+             SlashCommand::Daemon => self.app_event_tx.send(AppEvent::OpenDaemonMenu),
+             SlashCommand::Rc => self.app_event_tx.send(AppEvent::RemoteControl(
+                 crate::app::remote_control::Action::Menu,
+@@ -1028,6 +1031,9 @@ impl ChatWidget {
+                 }
+                 _ => self.add_error_message(RAW_USAGE.to_string()),
+             },
++            SlashCommand::Ext => {
++                self.add_info_message(crate::modex::extensions_text(trimmed), None);
++            }
+             SlashCommand::Rename if !trimmed.is_empty() => {
+                 if !self.ensure_thread_rename_allowed() {
+                     return;
+@@ -1417,6 +1423,9 @@ impl ChatWidget {
+         }
+         match cmd {
+             SlashCommand::Ide
++            | SlashCommand::Dibs
++            | SlashCommand::Ext
++            | SlashCommand::Phone
+             | SlashCommand::Status
+             | SlashCommand::Daemon
+             | SlashCommand::Rc
+diff --git a/codex-rs/tui/src/empty_state_animation/lighting.rs b/codex-rs/tui/src/empty_state_animation/lighting.rs
+index e49ef48..e21a765 100644
+--- a/codex-rs/tui/src/empty_state_animation/lighting.rs
++++ b/codex-rs/tui/src/empty_state_animation/lighting.rs
+@@ -28,10 +28,10 @@ impl Lighting {
+         } else {
+             Self {
+                 background,
+-                key: [210.0, 221.0, 235.0],
+-                shadow: [52.0, 71.0, 105.0],
+-                fill: [76.0, 118.0, 159.0],
+-                rim: [91.0, 196.0, 216.0],
++                key: [224.0, 214.0, 250.0],
++                shadow: [75.0, 46.0, 131.0],
++                fill: [124.0, 92.0, 190.0],
++                rim: [167.0, 139.0, 250.0],
+                 highlight: [255.0, 244.0, 218.0],
+             }
+         }
+diff --git a/codex-rs/tui/src/empty_state_animation/paths.rs b/codex-rs/tui/src/empty_state_animation/paths.rs
+index 9046683..6cd9ea7 100644
+--- a/codex-rs/tui/src/empty_state_animation/paths.rs
++++ b/codex-rs/tui/src/empty_state_animation/paths.rs
+@@ -1,10 +1,8 @@
+-//! OpenAI and Codex mark geometry for the logo morph.
++//! The Modex mark: a bound book (a codex) with extension tabs and a terminal prompt.
++//! Holes wind opposite to the outline.
+ 
+ pub(super) const CODEX: (&str, [f64; 4]) = (
+-    "M16.585 10C16.585 6.3632 13.6368 3.41504 10 3.41504C6.3632 3.41504 3.41504 6.3632 3.41504 10C3.41504 13.6368 6.3632 16.585 10 16.585C13.6368 16.585 16.585 13.6368 16.585 10ZM13.333 11.418L13.4678 11.4316C13.7705 11.4938 13.9979 11.7619 13.998 12.083C13.998 12.4042 13.7706 12.6722 13.4678 12.7344L13.333 12.748H10.833C10.4659 12.7479 10.168 12.4502 10.168 12.083C10.1681 11.716 10.466 11.4181 10.833 11.418H13.333ZM7.65332 12.4258C7.46427 12.7404 7.05603 12.8422 6.74121 12.6533C6.42642 12.4644 6.32391 12.0561 6.5127 11.7412L7.65332 12.4258ZM8.90332 9.6582C9.02956 9.86872 9.02956 10.1313 8.90332 10.3418L7.65332 12.4258L7.08301 12.083L6.5127 11.7412L7.55664 10L6.5127 8.25879L7.08301 7.91699L7.65332 7.57422L8.90332 9.6582ZM6.74121 7.34668C7.05603 7.15779 7.46427 7.25955 7.65332 7.57422L6.5127 8.25879C6.32391 7.94392 6.42642 7.53563 6.74121 7.34668ZM17.915 10C17.915 14.3713 14.3713 17.915 10 17.915C5.62867 17.915 2.08496 14.3713 2.08496 10C2.08496 5.62867 5.62867 2.08496 10 2.08496C14.3713 2.08496 17.915 5.62867 17.915 10Z",
+-    [2.08496, 2.08496, 17.915, 17.915],
+-);
+-pub(super) const OPENAI: (&str, [f64; 4]) = (
+-    "M11.6475 18.3409C11.0975 18.3409 10.575 18.2364 10.08 18.0274C9.58502 17.8184 9.14502 17.5269 8.76002 17.1529C8.34202 17.2959 7.90751 17.3674 7.45651 17.3674C6.71951 17.3674 6.03751 17.1859 5.41051 16.8229C4.78351 16.4599 4.27751 15.9649 3.89251 15.3379C3.51851 14.7109 3.33151 14.0124 3.33151 13.2424C3.33151 12.9234 3.37551 12.5769 3.46351 12.2029C3.02351 11.7959 2.68251 11.3284 2.44051 10.8004C2.19851 10.2614 2.07751 9.70044 2.07751 9.11744C2.07751 8.52344 2.20401 7.95144 2.45701 7.40144C2.71001 6.85144 3.06201 6.37844 3.51301 5.98244C3.97501 5.57544 4.50851 5.29494 5.11351 5.14094C5.23451 4.51394 5.48751 3.95294 5.87251 3.45794C6.26851 2.95194 6.75252 2.55594 7.32452 2.26994C7.89652 1.98394 8.50702 1.84094 9.15602 1.84094C9.70602 1.84094 10.2285 1.94544 10.7235 2.15444C11.2185 2.36344 11.6585 2.65494 12.0435 3.02894C12.4615 2.88594 12.896 2.81444 13.347 2.81444C14.084 2.81444 14.766 2.99594 15.393 3.35894C16.02 3.72194 16.5205 4.21694 16.8945 4.84394C17.2795 5.47094 17.472 6.16944 17.472 6.93944C17.472 7.25844 17.428 7.60494 17.34 7.97894C17.78 8.38594 18.121 8.85894 18.363 9.39794C18.605 9.92594 18.726 10.4814 18.726 11.0644C18.726 11.6584 18.5995 12.2304 18.3465 12.7804C18.0935 13.3304 17.736 13.8089 17.274 14.2159C16.823 14.6119 16.295 14.8869 15.69 15.0409C15.569 15.6679 15.3105 16.2289 14.9145 16.7239C14.5295 17.2299 14.051 17.6259 13.479 17.9119C12.907 18.1979 12.2965 18.3409 11.6475 18.3409ZM7.57201 16.2784C8.12201 16.2784 8.60051 16.1629 9.00751 15.9319L12.1095 14.1499C12.2195 14.0729 12.2745 13.9684 12.2745 13.8364V12.4174L8.28152 14.7109C8.03952 14.8539 7.79751 14.8539 7.55552 14.7109L4.43701 12.9124C4.43701 12.9454 4.43151 12.9839 4.42051 13.0279C4.42051 13.0719 4.42051 13.1379 4.42051 13.2259C4.42051 13.7869 4.55252 14.3039 4.81651 14.7769C5.09152 15.2389 5.47101 15.6019 5.95501 15.8659C6.43901 16.1409 6.97801 16.2784 7.57201 16.2784ZM7.73701 13.5889C7.80301 13.6219 7.86351 13.6384 7.91851 13.6384C7.97351 13.6384 8.02852 13.6219 8.08352 13.5889L9.32101 12.8794L5.34451 10.5694C5.10251 10.4264 4.98151 10.2119 4.98151 9.92594V6.34544C4.43151 6.58744 3.99151 6.96144 3.66151 7.46744C3.33151 7.96244 3.16651 8.51244 3.16651 9.11744C3.16651 9.65644 3.30401 10.1734 3.57901 10.6684C3.85401 11.1634 4.21151 11.5374 4.65151 11.7904L7.73701 13.5889ZM11.6475 17.2519C12.2305 17.2519 12.7585 17.1199 13.2315 16.8559C13.7045 16.5919 14.0785 16.2289 14.3535 15.7669C14.6285 15.3049 14.766 14.7879 14.766 14.2159V10.6519C14.766 10.5199 14.711 10.4209 14.601 10.3549L13.347 9.62894V14.2324C13.347 14.5184 13.226 14.7329 12.984 14.8759L9.86551 16.6744C10.4045 17.0594 10.9985 17.2519 11.6475 17.2519ZM12.2745 11.2129V8.96894L10.41 7.91294L8.52902 8.96894V11.2129L10.41 12.2689L12.2745 11.2129ZM7.45651 5.94944C7.45651 5.66344 7.57752 5.44894 7.81952 5.30594L10.938 3.50744C10.399 3.12244 9.80502 2.92994 9.15602 2.92994C8.57302 2.92994 8.04501 3.06194 7.57201 3.32594C7.09902 3.58994 6.72502 3.95294 6.45002 4.41494C6.18602 4.87694 6.05401 5.39394 6.05401 5.96594V9.51344C6.05401 9.64544 6.10901 9.74994 6.21902 9.82694L7.45651 10.5529V5.94944ZM15.8385 13.8364C16.3885 13.5944 16.823 13.2204 17.142 12.7144C17.472 12.2084 17.637 11.6584 17.637 11.0644C17.637 10.5254 17.4995 10.0084 17.2245 9.51344C16.9495 9.01844 16.592 8.64444 16.152 8.39144L13.0665 6.60944C13.0005 6.56544 12.94 6.54894 12.885 6.55994C12.83 6.55994 12.775 6.57644 12.72 6.60944L11.4825 7.30244L15.4755 9.62894C15.5965 9.69494 15.6845 9.78294 15.7395 9.89294C15.8055 9.99194 15.8385 10.1129 15.8385 10.2559V13.8364ZM12.522 5.45444C12.764 5.30044 13.006 5.30044 13.248 5.45444L16.383 7.28594C16.383 7.20894 16.383 7.10994 16.383 6.98894C16.383 6.46094 16.251 5.96044 15.987 5.48744C15.734 5.00344 15.3655 4.61844 14.8815 4.33244C14.4085 4.04644 13.8585 3.90344 13.2315 3.90344C12.6815 3.90344 12.203 4.01894 11.796 4.24994L8.69402 6.03194C8.58402 6.10894 8.52902 6.21344 8.52902 6.34544V7.76444L12.522 5.45444Z",
+-    [2.07751, 1.84094, 18.726, 18.3409],
++    "M3 2H15V4.5H18V6.5H15V9H18V11H15V13.5H18V15.5H15V18H3ZM6.3 6.2L5.3 7.4L8 10L5.3 12.6L6.3 13.8L10.4 10ZM9.6 13V14.6H13.6V13ZM3.9 2.6V17.4H4.5V2.6Z",
++    [3.0, 2.0, 18.0, 18.0],
+ );
++pub(super) const OPENAI: (&str, [f64; 4]) = CODEX;
+diff --git a/codex-rs/tui/src/history_cell/session.rs b/codex-rs/tui/src/history_cell/session.rs
+index 4ac47df..cb2a4df 100644
+--- a/codex-rs/tui/src/history_cell/session.rs
++++ b/codex-rs/tui/src/history_cell/session.rs
+@@ -44,8 +44,8 @@ pub(crate) fn with_border_with_inner_width(
+ pub(crate) fn codex_title(version: &str) -> Vec<Span<'static>> {
+     vec![
+         ">_ ".fg(accent_color()),
+-        "OpenAI Codex".bold(),
+-        format!(" (v{version})").dim(),
++        "Modex".bold(),
++        format!(" {} (Codex {version})", codex_modex::MODEX_VERSION).dim(),
+     ]
+ }
+ 
+@@ -406,7 +406,11 @@ impl HistoryCell for SessionHeaderHistoryCell {
+ 
+     fn raw_lines(&self) -> Vec<Line<'static>> {
+         let mut lines = vec![
+-            Line::from(format!("OpenAI Codex (v{})", self.version)),
++            Line::from(format!(
++                "Modex {} (Codex {})",
++                codex_modex::MODEX_VERSION,
++                self.version
++            )),
+             Line::from(format!(
+                 "model: {}{}",
+                 self.model,
+diff --git a/codex-rs/tui/src/keymap_setup.rs b/codex-rs/tui/src/keymap_setup.rs
+index edbb49c..37d8009 100644
+--- a/codex-rs/tui/src/keymap_setup.rs
++++ b/codex-rs/tui/src/keymap_setup.rs
+@@ -859,7 +859,7 @@ mod tests {
+             frame_requester: FrameRequester::test_dummy(),
+             has_input_focus: true,
+             enhanced_keys_supported: false,
+-            placeholder_text: "Ask Codex to do anything".to_string(),
++            placeholder_text: "Ask Modex to do anything".to_string(),
+             disable_paste_burst: false,
+             animations_enabled: false,
+             effects: Default::default(),
+diff --git a/codex-rs/tui/src/lib.rs b/codex-rs/tui/src/lib.rs
+index 65d7fec..3d795ae 100644
+--- a/codex-rs/tui/src/lib.rs
++++ b/codex-rs/tui/src/lib.rs
+@@ -304,6 +304,7 @@ use crate::onboarding::onboarding_screen::run_onboarding_app;
+ use crate::startup_hooks_review::StartupHooksReviewOutcome;
+ use crate::startup_hooks_review::load_startup_hooks_review_entry;
+ use crate::startup_hooks_review::maybe_run_startup_hooks_review;
++mod modex;
+ use crate::tui::Tui;
+ pub use cli::Cli;
+ pub use cli::InitialApprovalPreset;
+diff --git a/codex-rs/tui/src/modex.rs b/codex-rs/tui/src/modex.rs
+new file mode 100644
+index 0000000..f0f6bb1
+--- /dev/null
++++ b/codex-rs/tui/src/modex.rs
+@@ -0,0 +1,51 @@
++//! Text for the /dibs, /ext and /phone commands.
++
++use codex_modex::device;
++use codex_modex::extensions;
++
++pub(crate) fn tools_text() -> String {
++    let tools: Vec<String> = codex_modex::BUILT_IN
++        .iter()
++        .map(|(name, description, _)| format!("{name}: {description}"))
++        .collect();
++    format!("Dibs tools\n{}", tools.join("\n"))
++}
++
++pub(crate) fn extensions_text(arguments: &str) -> String {
++    let mut words = arguments.split_whitespace();
++    let change = match (words.next(), words.next()) {
++        (Some("enable"), Some(name)) => Some((name, true)),
++        (Some("disable"), Some(name)) => Some((name, false)),
++        (None, _) => None,
++        _ => return "Usage: /ext [enable|disable NAME]".to_string(),
++    };
++    if let Some((name, on)) = change {
++        return match extensions::set_enabled(name, on) {
++            Ok(()) => format!("{name} updated. Start a new chat with /new to apply."),
++            Err(err) => err,
++        };
++    }
++    let enabled = extensions::enabled();
++    let list: Vec<String> = extensions::available()
++        .into_iter()
++        .map(|name| {
++            let state = if enabled.contains(&name) { "on" } else { "off" };
++            format!("{name}: {state}")
++        })
++        .collect();
++    format!(
++        "Extensions in {}\n{}\nAn enabled extension runs with all of Modex's permissions.",
++        extensions::dir().display(),
++        if list.is_empty() {
++            "none".to_string()
++        } else {
++            list.join("\n")
++        }
++    )
++}
++
++pub(crate) fn phone_text() -> String {
++    let battery = device::battery().unwrap_or_else(|err| err);
++    let system = device::system().unwrap_or_else(|err| err);
++    format!("{battery}\n{system}")
++}
+diff --git a/codex-rs/tui/src/slash_command.rs b/codex-rs/tui/src/slash_command.rs
+index 5abfb9a..88509da 100644
+--- a/codex-rs/tui/src/slash_command.rs
++++ b/codex-rs/tui/src/slash_command.rs
+@@ -13,6 +13,9 @@ pub enum SlashCommand {
+     // DO NOT ALPHA-SORT! Enum order is presentation order in the popup, so
+     // more frequently used commands should be listed first.
+     Model,
++    Dibs,
++    Ext,
++    Phone,
+     Presets,
+     Daybreak,
+     Ide,
+@@ -116,6 +119,9 @@ impl SlashCommand {
+             SlashCommand::Export => "export the conversation as markdown",
+             SlashCommand::Raw => "toggle raw scrollback mode for copy-friendly terminal selection",
+             SlashCommand::Tui => "choose the TUI mode for the next launch",
++            SlashCommand::Dibs => "list the built-in Dibs device tools",
++            SlashCommand::Ext => "list, enable or disable Modex extensions",
++            SlashCommand::Phone => "show battery, temperature, memory and storage",
+             SlashCommand::Diff => "show git diff (including untracked files)",
+             SlashCommand::Mention => "mention a file",
+             SlashCommand::Skills => "use skills to improve how Codex performs specific tasks",
+@@ -183,6 +189,7 @@ impl SlashCommand {
+                 | SlashCommand::Model
+                 | SlashCommand::Permissions
+                 | SlashCommand::Title
++                | SlashCommand::Ext
+                 | SlashCommand::Statusline
+                 | SlashCommand::Rename
+                 | SlashCommand::New
+@@ -305,6 +312,9 @@ impl SlashCommand {
+             | SlashCommand::Mention
+             | SlashCommand::Skills
+             | SlashCommand::Hooks
++            | SlashCommand::Dibs
++            | SlashCommand::Ext
++            | SlashCommand::Phone
+             | SlashCommand::Status
+             | SlashCommand::Daemon
+             | SlashCommand::Rc

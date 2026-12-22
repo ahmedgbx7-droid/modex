@@ -10,5 +10,6 @@
   {"patch": "09-android-updates.patch", "root": "checkout", "strip": 2, "change": "disable the update check"},
   {"patch": "10-android-approvals.patch", "root": "checkout", "strip": 2, "change": "ask, instead of refusing, in folders that are not projects"},
   {"patch": "11-hooks-review-dismissal.patch", "root": "checkout", "strip": 1, "change": "remember a dismissed hooks review until a hook changes; disabled hooks never prompt"},
-  {"patch": "13-android-log-level.patch", "root": "checkout", "strip": 1, "change": "diagnostic database stops at INFO on Android"}
+  {"patch": "13-android-log-level.patch", "root": "checkout", "strip": 1, "change": "diagnostic database stops at INFO on Android"},
+  {"patch": "15-modex.patch", "root": "checkout", "strip": 1, "change": "Modex name, mark, input-box icon, /dibs /ext /phone and the built-in tools"}
 ]

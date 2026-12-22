@@ -86,7 +86,7 @@ index 42cf227..3c60e6a 100644
      entry: HooksListEntry,
  ) -> Result<StartupHooksReviewOutcome> {
 -    if !review_is_needed(bypass_hook_trust, &entry) {
-+    let dismissed = load_dismissed_hooks(&config.codex_home);
++    let dismissed = load_dismissed_hooks(&local_settings.codex_home);
 +    if !review_is_needed(bypass_hook_trust, &entry, &dismissed) {
          return Ok(StartupHooksReviewOutcome::Continue);
      }
@@ -95,7 +95,7 @@ index 42cf227..3c60e6a 100644
                          return Ok(StartupHooksReviewOutcome::OpenHooksBrowser(entry));
                      }
                      StartupHooksReviewSelection::ContinueWithoutTrusting => {
-+                        record_dismissed_hooks(&config.codex_home, &entry);
++                        record_dismissed_hooks(&local_settings.codex_home, &entry);
 +                        return Ok(StartupHooksReviewOutcome::Continue);
 +                    }
 +                    StartupHooksReviewSelection::Skip => {

@@ -5,11 +5,12 @@ the packages and already holds the stripped `codex`, /work holds the prepared tr
 """
 import hashlib, json, os, pathlib, re, shutil, subprocess, tarfile
 
-VERSION = "0.179.0"
+VERSION = "0.1"
+CODEX_VERSION = "0.179.0"
 REVISION = "1"
-NAME = "codex-termux-armv7"
+NAME = "modex"
 PREFIX = "data/data/com.termux/files/usr"
-REPO_URL = "https://github.com/tdotlab/codex-logged-in-armv7"
+REPO_URL = "https://github.com/ahmedgbx7-droid/modex"
 TARGET = "armv7-linux-androideabi"
 
 src = pathlib.Path("/in")
@@ -69,8 +70,10 @@ def collect_licenses(dest):
 
 def docs_into(doc):
     doc.mkdir(parents=True)
-    for name in ("LICENSE", "NOTICE"):
-        shutil.copyfile(tree / name, doc / name)
+    # Modex is GPL-3.0; the Codex code in it stays under Apache-2.0.
+    for name in ("LICENSE", "LICENSE-APACHE", "NOTICE"):
+        shutil.copyfile(src / name, doc / name)
+    shutil.copyfile(tree / "NOTICE", doc / "NOTICE.codex")
     shutil.copyfile(src / "build" / "PACKAGE-README.md", doc / "README.md")
     (doc / "patches").mkdir()
     for p in sorted((src / "patches").glob("[0-9][0-9]-*.patch")):
@@ -82,7 +85,7 @@ def docs_into(doc):
 
 def normalize(root):
     for p in [root, *root.rglob("*")]:
-        p.chmod(0o755 if p.is_dir() or p.name in ("codex", "install.sh") else 0o644)
+        p.chmod(0o755 if p.is_dir() or p.name in ("codex", "modex", "install.sh") else 0o644)
 
 
 def text(path, body):
@@ -97,7 +100,7 @@ binary = out / "codex"
 deb_root = stage / "deb"
 bindir = deb_root / PREFIX / "bin"
 bindir.mkdir(parents=True)
-shutil.copyfile(binary, bindir / "codex")
+shutil.copyfile(binary, bindir / "modex")
 doc = deb_root / PREFIX / "share" / "doc" / NAME
 docs_into(doc)
 control = deb_root / "DEBIAN" / "control"
@@ -107,16 +110,14 @@ deb_version = VERSION.replace("-", "~") + "-" + REVISION
 text(control, f"""Package: {NAME}
 Version: {deb_version}
 Architecture: arm
-Maintainer: tdotlab <tdotlab@users.noreply.github.com>
+Maintainer: ahmedgbx7-droid <ahmedgbx7-droid@users.noreply.github.com>
 Installed-Size: {size_kb}
 Depends: openssl, ca-certificates
-Recommends: git, ripgrep
-Conflicts: codex
+Recommends: git, ripgrep, termux-api
 Homepage: {REPO_URL}
-Description: Unofficial alpha build of OpenAI Codex CLI for 32-bit Termux
- Built from openai/codex {VERSION} with Android patches. Not an OpenAI release.
+Description: Modex, a modified OpenAI Codex CLI for 32-bit Termux
+ Based on openai/codex {CODEX_VERSION}. Not an OpenAI release.
  There is no sandbox: approved commands can do anything Termux can.
- Sign in with your ChatGPT account. Tested on one device (Android 11).
 """)
 normalize(deb_root)
 deb = out / f"{NAME}_{deb_version.replace('~', '-')}_arm.deb"
@@ -126,11 +127,11 @@ subprocess.run(["dpkg-deb", "--root-owner-group", "-Zxz", "--build", str(deb_roo
 top = f"{NAME}-{VERSION}-{REVISION}"
 tar_root = stage / "tar" / top
 tar_root.mkdir(parents=True)
-shutil.copyfile(binary, tar_root / "codex")
+shutil.copyfile(binary, tar_root / "modex")
 shutil.copytree(doc, tar_root, dirs_exist_ok=True)
 text(tar_root / "install.sh", (src / "build" / "install.sh").read_text())
-sums = hashlib.sha256((tar_root / "codex").read_bytes()).hexdigest()
-text(tar_root / "SHA256SUMS", f"{sums}  codex\n")
+sums = hashlib.sha256((tar_root / "modex").read_bytes()).hexdigest()
+text(tar_root / "SHA256SUMS", f"{sums}  modex\n")
 normalize(tar_root)
 tgz = out / f"{top}-arm.tar.gz"
 

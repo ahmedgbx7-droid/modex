@@ -1,9 +1,9 @@
 #!/data/data/com.termux/files/usr/bin/sh
-# Install from the unpacked tarball. Never overwrites an existing `codex` silently.
+# Install from the unpacked tarball, next to any existing `codex`.
 set -eu
 here=$(cd "$(dirname "$0")" && pwd)
 prefix=${PREFIX:-/data/data/com.termux/files/usr}
-dest=$prefix/bin/codex
+dest=$prefix/bin/modex
 
 [ -d "$prefix" ] || { echo "This installer is for Termux." >&2; exit 1; }
 case "$(uname -m)" in
@@ -15,11 +15,11 @@ for lib in libssl.so.3 libcrypto.so.3; do
 done
 (cd "$here" && sha256sum -c SHA256SUMS >/dev/null) || { echo "Checksum mismatch." >&2; exit 1; }
 if [ -e "$dest" ] || [ -L "$dest" ]; then
-    backup=$dest.before-armv7.$(date +%Y%m%d%H%M%S)
+    backup=$dest.previous.$(date +%Y%m%d%H%M%S)
     mv "$dest" "$backup"
-    echo "Existing codex moved to $backup"
+    echo "Existing modex moved to $backup"
 fi
-cp "$here/codex" "$dest"
+cp "$here/modex" "$dest"
 chmod 755 "$dest"
 "$dest" --version
 echo "Installed to $dest. Read README.md first: this build has no sandbox."

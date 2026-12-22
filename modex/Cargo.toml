@@ -1,0 +1,18 @@
+[package]
+edition.workspace = true
+license = "GPL-3.0-or-later"
+name = "codex-modex"
+version.workspace = true
+
+[lib]
+name = "codex_modex"
+path = "src/lib.rs"
+doctest = false
+
+[lints]
+workspace = true
+
+[dependencies]
+codex-extension-api = { workspace = true }
+libc = { workspace = true }
+serde_json = { workspace = true }

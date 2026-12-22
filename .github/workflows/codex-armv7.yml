@@ -7,6 +7,7 @@ on:
   push:
     paths:
       - patches/**
+      - modex/**
       - build/**
       - .github/workflows/codex-armv7.yml
 
@@ -105,7 +106,7 @@ jobs:
         run: |
           version=$(sed -n 's/^VERSION = "\(.*\)"$/\1/p' build/package.py)
           revision=$(sed -n 's/^REVISION = "\(.*\)"$/\1/p' build/package.py)
-          tag=ci-codex-$version-$revision-${GITHUB_SHA::7}
+          tag=modex-$version-$revision-${GITHUB_SHA::7}
           cat > notes.md <<NOTES
           Automated build of revision $revision from ${GITHUB_SHA}, made by the Codex armv7
           workflow. **Not tested on a device**; the tested release is the one the README names.
@@ -118,5 +119,5 @@ jobs:
           NOTES
           gh release delete "$tag" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$tag" --prerelease --latest=false --target "$GITHUB_SHA" \
-            --title "CI build $version revision $revision (${GITHUB_SHA::7}, untested)" \
+            --title "Modex $version revision $revision (${GITHUB_SHA::7}, untested)" \
             --notes-file notes.md /mnt/out/*.deb /mnt/out/*.tar.gz /mnt/out/codex /mnt/out/SHA256SUMS
