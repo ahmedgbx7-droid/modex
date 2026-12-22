@@ -1180,16 +1180,16 @@ diff --git a/codex-rs/tui/src/history_cell/session.rs b/codex-rs/tui/src/history
 index cb2a4df..90b88f7 100644
 --- a/codex-rs/tui/src/history_cell/session.rs
 +++ b/codex-rs/tui/src/history_cell/session.rs
-@@ -42,10 +42,11 @@ pub(crate) fn with_border_with_inner_width(
+@@ -42,10 +42,10 @@ pub(crate) fn with_border_with_inner_width(
  
  /// Brand title shared by the session header and the status card; each owns its own indentation.
  pub(crate) fn codex_title(version: &str) -> Vec<Span<'static>> {
 +    let _ = version; // the upstream version is not shown: Modex has its own
      vec![
          ">_ ".fg(accent_color()),
-         "Modex".bold(),
+-        "Modex".bold(),
 -        format!(" {} (Codex {version})", codex_modex::MODEX_VERSION).dim(),
-+        format!(" v{} a fork of Codex by OpenAI", codex_modex::MODEX_VERSION).dim(),
++        "modex a fork of codex by openai".bold(),
      ]
  }
  
@@ -1211,16 +1211,15 @@ index cb2a4df..90b88f7 100644
          ]),
          Line::from(vec![
              "  ".into(),
-@@ -407,9 +408,8 @@ impl HistoryCell for SessionHeaderHistoryCell {
+@@ -407,9 +408,5 @@ impl HistoryCell for SessionHeaderHistoryCell {
      fn raw_lines(&self) -> Vec<Line<'static>> {
          let mut lines = vec![
-             Line::from(format!(
+-            Line::from(format!(
 -                "Modex {} (Codex {})",
 -                codex_modex::MODEX_VERSION,
 -                self.version
-+                "Modex v{} a fork of Codex by OpenAI",
-+                codex_modex::MODEX_VERSION
-             )),
+-            )),
++            Line::from("modex a fork of codex by openai"),
              Line::from(format!(
                  "model: {}{}",
 diff --git a/codex-rs/tui/src/ide_context/ipc.rs b/codex-rs/tui/src/ide_context/ipc.rs
