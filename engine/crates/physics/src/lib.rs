@@ -1,11 +1,13 @@
 mod capsule;
 mod collision;
+mod joints;
 mod math;
 mod solver;
 
 pub use collision::{broadphase, collide, Contact, Shape};
 
 pub use capsule::RayHit;
+pub use joints::{Joint, JointKind};
 pub use math::{cross, Quat};
 
 use engine_core::{EntityId, Transform, Vec3};
@@ -177,13 +179,15 @@ impl Default for PhysicsConfig {
 pub struct PhysicsWorld {
     pub config: PhysicsConfig,
     pub bodies: Vec<RigidBody>,
+    /// Constraints between indices of `bodies`.
+    pub joints: Vec<Joint>,
     accumulator: f32,
     cache: Vec<solver::Cached>,
 }
 
 impl PhysicsWorld {
     pub fn new(config: PhysicsConfig) -> Self {
-        Self { config, bodies: Vec::new(), accumulator: 0.0, cache: Vec::new() }
+        Self { config, bodies: Vec::new(), joints: Vec::new(), accumulator: 0.0, cache: Vec::new() }
     }
 
     pub fn add_body(&mut self, body: RigidBody) {
@@ -194,7 +198,11 @@ impl PhysicsWorld {
     pub fn contacts(&self) -> Vec<Contact> {
         let mut out = Vec::new();
         for (i, j) in broadphase(&self.bodies) {
-            collide(&self.bodies, i, j, &mut out);
+            // Jointed bodies do not collide with each other.
+            let joined = |c: &Joint| (c.a.min(c.b), c.a.max(c.b)) == (i.min(j), i.max(j));
+            if !self.joints.iter().any(joined) {
+                collide(&self.bodies, i, j, &mut out);
+            }
         }
         out
     }
@@ -221,11 +229,12 @@ impl PhysicsWorld {
     pub fn step_fixed(&mut self) {
         let (gravity, dt) = (self.config.gravity, self.config.fixed_dt);
         let contacts = self.contacts();
-        solver::update_sleep(&mut self.bodies, &contacts);
+        solver::update_sleep(&mut self.bodies, &contacts, &self.joints);
         for body in &mut self.bodies {
             body.integrate_velocity(gravity, dt);
         }
-        solver::solve(&mut self.bodies, &contacts, &mut self.cache, dt, self.config.iterations);
+        let (joints, cache) = (&self.joints, &mut self.cache);
+        solver::solve(&mut self.bodies, &contacts, joints, cache, dt, self.config.iterations);
         for body in &mut self.bodies {
             body.integrate_position(dt);
         }

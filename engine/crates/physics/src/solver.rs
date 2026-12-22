@@ -1,6 +1,6 @@
 //! C3: sequential impulses with warm starting, and island sleeping.
 
-use crate::{cross, Contact, RigidBody};
+use crate::{cross, Contact, Joint, RigidBody};
 use engine_core::Vec3;
 
 /// Seconds a body must stay slow before its island may sleep.
@@ -39,11 +39,12 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
 }
 
 /// An island of touching dynamic bodies sleeps or wakes as a whole.
-pub(crate) fn update_sleep(bodies: &mut [RigidBody], contacts: &[Contact]) {
+pub(crate) fn update_sleep(bodies: &mut [RigidBody], contacts: &[Contact], joints: &[Joint]) {
     let mut parent: Vec<usize> = (0..bodies.len()).collect();
-    for c in contacts {
-        if !bodies[c.a].is_static() && !bodies[c.b].is_static() {
-            let (a, b) = (root(&mut parent, c.a), root(&mut parent, c.b));
+    let touching = contacts.iter().map(|c| (c.a, c.b));
+    for (i, j) in touching.chain(joints.iter().map(|j| (j.a, j.b))) {
+        if !bodies[i].is_static() && !bodies[j].is_static() {
+            let (a, b) = (root(&mut parent, i), root(&mut parent, j));
             parent[a] = b;
         }
     }
@@ -111,6 +112,7 @@ fn push(bodies: &mut [RigidBody], r: &Row, impulse: Vec3) {
 pub(crate) fn solve(
     bodies: &mut [RigidBody],
     contacts: &[Contact],
+    joints: &[Joint],
     cache: &mut Vec<Cached>,
     dt: f32,
     iterations: u32,
@@ -167,6 +169,9 @@ pub(crate) fn solve(
         push(bodies, r, j);
     }
     for _ in 0..iterations {
+        for joint in joints {
+            joint.solve(bodies, dt);
+        }
         for r in &mut rows {
             for k in [1, 2, 0] {
                 let speed = relative_velocity(bodies, r).dot(r.dir[k]);
