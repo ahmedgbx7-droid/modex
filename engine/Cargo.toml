@@ -1,0 +1,13 @@
+[workspace]
+resolver = "2"
+members = ["crates/core", "crates/physics", "crates/render", "crates/app"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-or-later"
+
+[workspace.dependencies]
+engine-core = { path = "crates/core" }
+engine-physics = { path = "crates/physics" }
+engine-render = { path = "crates/render" }
