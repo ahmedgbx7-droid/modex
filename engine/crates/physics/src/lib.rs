@@ -1,6 +1,7 @@
 mod capsule;
 mod ccd;
 mod collision;
+pub mod demo;
 mod joints;
 mod math;
 mod scratch;
