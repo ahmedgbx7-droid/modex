@@ -2,7 +2,7 @@
 
 A dependency-free Rust foundation for Android/OpenGL ES. The workspace has four crates: `core`, `physics`, `render`, and `app`. Physics uses a fixed timestep and shares `Vec3`/`Quat`/`Transform` with rendering. `Engine::tick` advances physics and copies body transforms into scene objects before submission.
 
-`app` exposes a real ffmpeg stdin pipe through `FfmpegCapture::start`, and `cargo run -p engine-app --example render_video` is a headless smoke example using `NullRenderer` RGB frames. It takes `shop` or `cow` and an output path (`render_video shop shop.mp4`).
+`app` exposes a real ffmpeg stdin pipe through `FfmpegCapture::start`, and `cargo run -p engine-app --example render_video` renders offscreen with `GlesRenderer` and pipes the frames to ffmpeg. Arguments are `shop` or `cow`, an output path, then optional width and height (`render_video shop shop.mp4`).
 
 Phone helpers (no Rust toolchain on the device):
 
