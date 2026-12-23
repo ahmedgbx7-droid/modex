@@ -1,16 +1,18 @@
-use engine_app::{Engine,FfmpegCapture};
-use engine_core::{EntityId,SceneObject,Transform};
-use engine_physics::{PhysicsConfig,PhysicsWorld,RigidBody};
-use engine_render::{Camera,NullRenderer,Renderer};
+//! `render_video <shop|cow> [out.mp4]`
+//! Uses NullRenderer until the GPU renderer can draw, so the picture is a flat
+//! colour: this only checks the simulation and the ffmpeg pipe.
+use engine_app::{record, FfmpegCapture, Show, FPS};
+use engine_render::NullRenderer;
 
-fn main()->Result<(),Box<dyn std::error::Error>> {
- let width=320; let height=180; let fps=30; let frames=fps*10;
- let mut physics=PhysicsWorld::new(PhysicsConfig::default());
- let id=EntityId(1); physics.add_body(RigidBody::dynamic(id,Transform::identity(),1.0,0.5));
- let mut engine=Engine::new(physics,NullRenderer::default());
- engine.scene.objects.push(SceneObject{id,transform:Transform::identity(),mesh:0,material:0});
- let mut pipe=FfmpegCapture{width,height,fps,output:"render.mp4".into()}.start()?;
- let camera=Camera::default(); let mut rgb=vec![0u8;width as usize*height as usize*3];
- for _ in 0..frames { engine.tick(1.0/fps as f32,&camera)?; engine.renderer.read_rgb_frame(width,height,&mut rgb)?; pipe.write_rgb_frame(&rgb)?; }
- pipe.finish()?; Ok(())
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let mut args = std::env::args().skip(1);
+    let name = args.next().unwrap_or_else(|| "shop".into());
+    let mut show = Show::by_name(&name).ok_or("unknown scene: use shop or cow")?;
+    let output = args.next().unwrap_or_else(|| format!("{name}.mp4"));
+    let (width, height) = (1280, 720);
+    eprintln!("warning: placeholder renderer, frames are a flat colour");
+    let mut pipe = FfmpegCapture { width, height, fps: FPS, output }.start()?;
+    record(&mut show, &mut NullRenderer::default(), width, height, |rgb| pipe.write_rgb_frame(rgb))?;
+    pipe.finish()?;
+    Ok(())
 }

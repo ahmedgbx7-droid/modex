@@ -1,5 +1,6 @@
 #![allow(clippy::all)]
-mod game; mod video;
+mod game; mod scenes; mod video;
+pub use scenes::{record,MaterialData,Show,FPS};
 pub use game::{DemoGame,Game,GameInput}; pub use video::{FfmpegCapture,FfmpegPipe};
 use engine_core::{FrameInfo,Scene}; use engine_physics::PhysicsWorld; use engine_render::{Camera,Renderer};
 pub struct Engine<R>{pub scene:Scene,pub physics:PhysicsWorld,pub renderer:R,frame:u64,time:f64}

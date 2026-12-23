@@ -11,3 +11,4 @@ license = "GPL-3.0-or-later"
 engine-core = { path = "crates/core" }
 engine-physics = { path = "crates/physics" }
 engine-render = { path = "crates/render" }
+engine-assets = { path = "crates/assets" }

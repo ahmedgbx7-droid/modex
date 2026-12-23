@@ -9,3 +9,4 @@ crate-type = ["rlib", "cdylib"]
 engine-core.workspace = true
 engine-physics.workspace = true
 engine-render.workspace = true
+engine-assets.workspace = true

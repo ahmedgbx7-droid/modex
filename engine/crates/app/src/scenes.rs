@@ -1,0 +1,253 @@
+//! The two demo videos: physics, scene objects and camera for each frame.
+//! Renderer-independent: upload `meshes` and `materials` in order, then
+//! `SceneObject::mesh` / `material` index into them.
+
+use engine_assets::mesh::{cuboid, gem, torus, MeshData};
+use engine_assets::scene::{Turntable, GOLD, SILVER};
+use engine_assets::texture::{self, TextureData};
+use engine_core::{EntityId, Scene, SceneObject, Transform, Vec3};
+use engine_physics::demo::{Arm, Cow, Shelf};
+use engine_physics::{PhysicsConfig, PhysicsWorld, RigidBody};
+use engine_render::{Camera, Renderer};
+use std::io;
+
+pub const FPS: u32 = 30;
+const STEPS_PER_FRAME: u32 = 2;
+/// Physics step on which the arm starts its jab (1.5 s).
+const SWING_AT: u32 = 90;
+/// The ground has no drawable body, so its object uses an unused id.
+const GROUND: u32 = 1000;
+
+pub struct MaterialData {
+    pub texture: TextureData,
+    pub albedo: [f32; 4],
+    pub metallic: f32,
+    pub roughness: f32,
+}
+
+pub struct Show {
+    pub meshes: Vec<MeshData>,
+    pub materials: Vec<MaterialData>,
+    pub scene: Scene,
+    pub physics: PhysicsWorld,
+    pub seconds: u32,
+    camera: Turntable,
+    camera_start: u32,
+    punch: Option<(Cow, Arm)>,
+    frame: u32,
+    step: u32,
+}
+
+impl Show {
+    pub fn by_name(name: &str) -> Option<Self> {
+        match name {
+            "shop" => Some(Self::shop()),
+            "cow" => Some(Self::cow()),
+            _ => None,
+        }
+    }
+
+    fn empty(seconds: u32, camera: Turntable, camera_start: u32) -> Self {
+        let mut physics = PhysicsWorld::new(PhysicsConfig::default());
+        physics.add_body(RigidBody::plane(EntityId(0), Vec3::new(0.0, 1.0, 0.0), 0.0));
+        Self {
+            meshes: Vec::new(),
+            materials: Vec::new(),
+            scene: Scene::default(),
+            physics,
+            seconds,
+            camera,
+            camera_start,
+            punch: None,
+            frame: 0,
+            step: 0,
+        }
+    }
+
+    /// Jewels stacked on a wooden shelf and a gold ring dropping onto it.
+    pub fn shop() -> Self {
+        let at = Vec3::new(0.0, 1.0, 0.0);
+        let camera = Turntable { target: Vec3::new(0.0, 1.25, 0.0), distance: 3.0, height: 0.8, frames_per_turn: 600 };
+        // A slow sweep across the front of the shelf.
+        let mut show = Self::empty(8, camera, 560);
+        let shelf = Shelf::spawn(&mut show.physics, 1, at);
+
+        let floor = show.material(texture::dirt(128), [1.0; 4], 0.0, 0.9);
+        let wood = show.material(texture::wood(256), [1.0; 4], 0.0, 0.6);
+        let gold = show.material(texture::gold(128), GOLD.albedo, GOLD.metallic, GOLD.roughness);
+        let silver = show.material(texture::metal(128), SILVER.albedo, SILVER.metallic, SILVER.roughness);
+        let ruby = show.material(texture::metal(64), [0.75, 0.04, 0.12, 1.0], 0.6, 0.12);
+
+        show.ground(floor);
+        let board = show.mesh(cuboid(Shelf::BOARD_HALF));
+        show.object(&shelf.board, board, wood);
+        for ((body, half), material) in shelf.jewels.iter().zip(Shelf::JEWEL_HALF).zip([ruby, silver, gold]) {
+            // 1.2 puts the gem's tip close to the bottom of its collision box.
+            let mesh = show.mesh(gem(half * 1.2));
+            show.object(body, mesh, material);
+        }
+        let ring = show.mesh(torus(Shelf::RING_RADIUS, 0.022, 16, 48));
+        show.object(&shelf.ring, ring, gold);
+        show
+    }
+
+    /// Minecraft-style: the player's arm punches a block cow, which tips over.
+    pub fn cow() -> Self {
+        let camera = Turntable { target: Vec3::new(0.2, 0.9, 0.0), distance: 5.0, height: 1.4, frames_per_turn: 1200 };
+        // Behind the arm (-Z), so the punch is in the foreground.
+        let mut show = Self::empty(7, camera, 540);
+        let cow = Cow::spawn(&mut show.physics, 1, Vec3::ZERO);
+        let arm = Arm::spawn(&mut show.physics, 20, &cow);
+
+        let grass = show.material(texture::grass(256), [1.0; 4], 0.0, 0.95);
+        let hide = show.material(texture::cow(256), [1.0; 4], 0.0, 0.85);
+        let skin = show.material(texture::atlas([[196, 140, 108]; 6]), [1.0; 4], 0.0, 0.8);
+
+        show.ground(grass);
+        let torso = show.mesh(cuboid(Cow::TORSO_HALF));
+        let head = show.mesh(cuboid(Cow::HEAD_HALF));
+        let leg = show.mesh(cuboid(Cow::LEG_HALF));
+        let fist = show.mesh(cuboid(Arm::HALF));
+        show.object(&cow.torso, torso, hide);
+        show.object(&cow.head, head, hide);
+        for body in &cow.legs {
+            show.object(body, leg, hide);
+        }
+        show.object(&arm.body, fist, skin);
+        show.punch = Some((cow, arm));
+        show
+    }
+
+    pub fn frames(&self) -> u32 {
+        self.seconds * FPS
+    }
+
+    /// Advance one video frame and return its camera.
+    pub fn advance(&mut self) -> Camera {
+        for _ in 0..STEPS_PER_FRAME {
+            if let Some((cow, arm)) = &mut self.punch {
+                if self.step >= SWING_AT {
+                    arm.update(&mut self.physics, cow);
+                }
+            }
+            self.physics.step_fixed();
+            self.step += 1;
+        }
+        self.sync();
+        let view = self.camera.frame(self.camera_start + self.frame);
+        self.frame += 1;
+        Camera { position: view.position, forward: view.forward, fov_y_radians: 0.8, near: 0.05, far: 100.0 }
+    }
+
+    fn sync(&mut self) {
+        for body in &self.physics.bodies {
+            if let Some(object) = self.scene.objects.iter_mut().find(|o| o.id == body.entity) {
+                object.transform = body.transform;
+            }
+        }
+    }
+
+    fn mesh(&mut self, mesh: MeshData) -> u32 {
+        self.meshes.push(mesh);
+        self.meshes.len() as u32 - 1
+    }
+
+    fn material(&mut self, texture: TextureData, albedo: [f32; 4], metallic: f32, roughness: f32) -> u32 {
+        self.materials.push(MaterialData { texture, albedo, metallic, roughness });
+        self.materials.len() as u32 - 1
+    }
+
+    fn object(&mut self, body: &usize, mesh: u32, material: u32) {
+        let body = &self.physics.bodies[*body];
+        self.scene.objects.push(SceneObject { id: body.entity, transform: body.transform, mesh, material });
+    }
+
+    fn ground(&mut self, material: u32) {
+        let half = Vec3::new(12.0, 0.1, 12.0);
+        let mesh = self.mesh(cuboid(half));
+        let mut transform = Transform::identity();
+        transform.position = Vec3::new(0.0, -half.y, 0.0);
+        self.scene.objects.push(SceneObject { id: EntityId(GROUND), transform, mesh, material });
+    }
+}
+
+/// Simulate the whole show, handing every rendered RGB frame to `write`.
+/// Fails if the renderer cannot read pixels back.
+pub fn record<R: Renderer>(
+    show: &mut Show,
+    renderer: &mut R,
+    width: u32,
+    height: u32,
+    mut write: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<()>
+where
+    R::Error: std::fmt::Debug,
+{
+    let fail = |e: R::Error| io::Error::new(io::ErrorKind::Other, format!("renderer: {e:?}"));
+    let mut rgb = vec![0u8; width as usize * height as usize * 3];
+    for _ in 0..show.frames() {
+        let camera = show.advance();
+        renderer.begin_frame(&camera).map_err(fail)?;
+        renderer.submit_scene(&show.scene).map_err(fail)?;
+        renderer.end_frame().map_err(fail)?;
+        if !renderer.read_rgb_frame(width, height, &mut rgb).map_err(fail)? {
+            return Err(io::Error::new(io::ErrorKind::Unsupported, "renderer has no frame readback"));
+        }
+        write(&rgb)?;
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use engine_render::NullRenderer;
+
+    fn run(mut show: Show) -> Show {
+        for _ in 0..show.frames() {
+            show.advance();
+        }
+        show
+    }
+
+    #[test]
+    fn every_object_has_its_mesh_and_material() {
+        for name in ["shop", "cow"] {
+            let show = Show::by_name(name).unwrap();
+            for o in &show.scene.objects {
+                assert!((o.mesh as usize) < show.meshes.len() && (o.material as usize) < show.materials.len());
+                assert!(o.id.0 == GROUND || show.physics.bodies.iter().any(|b| b.entity == o.id));
+            }
+        }
+    }
+
+    #[test]
+    fn cow_is_down_by_the_end_of_the_video() {
+        let show = run(Show::cow());
+        let (cow, arm) = show.punch.unwrap();
+        assert!(arm.has_hit);
+        assert!(show.physics.bodies[cow.torso].transform.position.y < 0.9);
+    }
+
+    #[test]
+    fn shows_are_repeatable() {
+        for name in ["shop", "cow"] {
+            let a = run(Show::by_name(name).unwrap());
+            let b = run(Show::by_name(name).unwrap());
+            assert_eq!(a.scene, b.scene);
+        }
+    }
+
+    #[test]
+    fn records_one_full_frame_per_video_frame() {
+        let mut show = Show::shop();
+        let mut frames = 0;
+        record(&mut show, &mut NullRenderer::default(), 8, 4, |rgb| {
+            assert_eq!(rgb.len(), 96);
+            frames += 1;
+            Ok(())
+        })
+        .unwrap();
+        assert_eq!(frames, show.frames());
+    }
+}
