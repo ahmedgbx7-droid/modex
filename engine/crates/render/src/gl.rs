@@ -2,10 +2,10 @@
 #[cfg(target_os="android")]
 mod imp {
  use std::{ffi::{c_char,CString},mem,os::raw::{c_int,c_void}};
- type U=u32; type I=i32; type S=i32; type P=isize; type F=f32;
+ type U=u32; type I=i32; type S=i32;
  const RTLD_NOW:c_int=2; const VERTEX:U=0x8B31; const FRAGMENT:U=0x8B30; const COMPILE:U=0x8B81; const LINK:U=0x8B82;
- extern "C" { fn dlopen(name:*const c_char,flags:c_int)->*mut c_void; fn dlsym(handle:*mut c_void,name:*const c_char)->*mut c_void; }
- type Shader=unsafe extern "C" fn(U)->U; type Source=unsafe extern "C" fn(U,S,*const *const c_char,*const I); type Compile=unsafe extern "C" fn(U); type Get=unsafe extern "C" fn(U,U,*mut I); type Program=unsafe extern "C" fn()->U; type Attach=unsafe extern "C" fn(U,U); type Link=unsafe extern "C" fn(U); type View=unsafe extern "C" fn(I,I,S,S); type ClearColor=unsafe extern "C" fn(F,F,F,F); type Clear=unsafe extern "C" fn(U); type Read=unsafe extern "C" fn(I,I,S,S,U,U,*mut c_void);
+ #[link(name="dl")] extern "C" { fn dlopen(name:*const c_char,flags:c_int)->*mut c_void; fn dlsym(handle:*mut c_void,name:*const c_char)->*mut c_void; }
+ type Shader=unsafe extern "C" fn(U)->U; type Source=unsafe extern "C" fn(U,S,*const *const c_char,*const I); type Compile=unsafe extern "C" fn(U); type Get=unsafe extern "C" fn(U,U,*mut I); type Program=unsafe extern "C" fn()->U; type Attach=unsafe extern "C" fn(U,U); type Link=unsafe extern "C" fn(U); type View=unsafe extern "C" fn(I,I,S,S); type ClearColor=unsafe extern "C" fn(f32,f32,f32,f32); type Clear=unsafe extern "C" fn(U); type Read=unsafe extern "C" fn(I,I,S,S,U,U,*mut c_void);
  pub struct GlApi { shader:Shader,source:Source,compile:Compile,get:Get,program:Program,attach:Attach,link:Link,view:View,clear_color:ClearColor,clear:Clear,read:Read }
  impl GlApi {
   unsafe fn sym<T:Copy>(h:*mut c_void,n:&str)->Result<T,String>{let n=CString::new(n).unwrap();let p=dlsym(h,n.as_ptr());if p.is_null(){Err(format!("missing GLES symbol {n:?}"))}else{Ok(mem::transmute_copy(&p))}}
