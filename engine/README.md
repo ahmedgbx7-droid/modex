@@ -15,9 +15,18 @@ CI runs workspace tests and an ARMv7 Android build with the NDK linker. Artifact
 
 ## Physics bench on the phone
 
-Galaxy J7 Prime 2 (Cortex-A53, 32-bit ARM). Binary is the release `physics_bench` from artifact `engine-armv7-bin`, not an x86 build. Numbers are filled in after that binary is run on the phone.
+Galaxy J7 Prime 2, SM-G611F, `armeabi-v7a` (Cortex-A53, 32-bit). Binary is the release `physics_bench` from Actions artifact `engine-armv7-bin` on run [51462807665](https://github.com/ahmedgbx7-droid/modex/actions/runs/51462807665) (commit `94ddb1b`), not an x86 build. 120 fixed steps, bodies kept awake:
+
+| bodies | ms/step |
+|---:|---:|
+| 50 | 0.821 |
+| 200 | 2.785 |
+| 500 | 7.033 |
+| 1000 | 19.871 |
+
+At 1000 bodies a step is under a 30 fps frame (33 ms) and over a 60 fps frame (16.7 ms).
 
 
 ## Verification status
 
-The workflow and source changes were reviewed locally and the branch was rebased/pushed. Rust compilation, clippy, ffmpeg piping, EGL/ GLES rendering, and an actual Android-phone render have **not** been run in this session; CI/phone results must be checked before claiming a generated MP4 is valid.
+Commit `94ddb1b` on `engine`: GitHub Actions run 51462807665 finished green (workspace tests, debug armv7 libraries, release `render_video` and `physics_bench`). The physics bench numbers above were measured on the phone. ffmpeg video and a real GLES frame have not been checked in this change.
