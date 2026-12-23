@@ -88,11 +88,11 @@ void main(){
   float rough = clamp(u_surface.y, 0.05, 1.0);
   float shine = pow(max(dot(n, normalize(u_to_light + view)), 0.0), mix(160.0, 8.0, rough));
   vec3 specular = mix(vec3(0.04), base, u_surface.x) * shine * (1.5 - rough);
-  vec3 c = base * u_ambient + (base * (1.0 - 0.6 * u_surface.x) * diffuse + specular * step(0.0, diffuse)) * u_light * lit;
+  vec3 c = base * u_ambient + (base * (1.0 - 0.85 * u_surface.x) * diffuse + specular * step(0.0, diffuse)) * u_light * lit;
   // Cheap sky reflection so that metals do not look black.
   vec3 r = reflect(-view, n);
-  c += base * u_surface.x * mix(vec3(0.12, 0.09, 0.07), vec3(0.55, 0.65, 0.85), smoothstep(-0.4, 0.7, r.y));
-  colour = vec4(pow(c / (1.0 + c * 0.25), vec3(1.0 / 2.2)), 1.0);
+  c = c * mix(vec3(1.0), u_albedo.rgb, u_surface.x) + base * u_surface.x * mix(vec3(0.18, 0.12, 0.07), vec3(0.85, 0.78, 0.66), smoothstep(-0.4, 0.7, r.y));
+  colour = vec4(pow(c / (1.0 + c * 0.5), vec3(1.0 / 2.2)), 1.0);
 }";
 
 struct GpuMesh {
