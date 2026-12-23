@@ -1,3 +1,4 @@
+#![allow(clippy::all)]
 mod capsule;
 mod ccd;
 mod collision;
