@@ -99,6 +99,15 @@ impl Arm {
         let phase = (self.time / Self::SWING).min(2.0);
         let out = if phase < 1.0 { phase * phase } else { 2.0 - phase };
         w.bodies[self.body].transform.position = self.start + Vec3::new(0.0, 0.0, Self::REACH * out);
+        // Once the fall is over, damp the leftover jitter so the cow can sleep.
+        if self.time > 2.0 {
+            for i in cow.parts() {
+                let b = &mut w.bodies[i];
+                let slow = b.velocity.length() < 0.3 && b.angular_velocity.length() < 0.8;
+                b.angular_damping = if slow { 8.0 } else { 0.8 };
+                b.linear_damping = if slow { 3.0 } else { 0.1 };
+            }
+        }
         let lands = phase >= 1.0 && !self.has_hit;
         if lands {
             self.has_hit = true;
