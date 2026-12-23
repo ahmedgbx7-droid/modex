@@ -67,9 +67,9 @@ impl Show {
     /// Jewels stacked on a wooden shelf and a gold ring dropping onto it.
     pub fn shop() -> Self {
         let at = Vec3::new(0.0, 1.0, 0.0);
-        let camera = Turntable { target: Vec3::new(0.0, 1.25, 0.0), distance: 3.0, height: 0.8, frames_per_turn: 600 };
+        let camera = Turntable { target: Vec3::new(0.0, 1.25, 0.0), distance: 2.3, height: 0.65, frames_per_turn: 1500 };
         // A slow sweep across the front of the shelf.
-        let mut show = Self::empty(8, camera, 560);
+        let mut show = Self::empty(8, camera, 1420);
         let shelf = Shelf::spawn(&mut show.physics, 1, at);
 
         let floor = show.material(texture::dirt(128), [1.0; 4], 0.0, 0.9);
@@ -79,11 +79,21 @@ impl Show {
         let ruby = show.material(texture::metal(64), [0.75, 0.04, 0.12, 1.0], 0.6, 0.12);
 
         show.ground(floor);
-        let board = show.mesh(cuboid(Shelf::BOARD_HALF));
+        let post = Vec3::new(0.05, (at.y - Shelf::BOARD_HALF.y) * 0.5, 0.05);
+        let post_mesh = show.mesh(cuboid(post));
+        for (id, x) in [(GROUND + 1, -1.1), (GROUND + 2, 1.1)] {
+            show.prop(id, post_mesh, wood, Vec3::new(x, post.y, 0.0));
+        }
+        let board = show.mesh(full_faces(cuboid(Shelf::BOARD_HALF)));
         show.object(&shelf.board, board, wood);
         for ((body, half), material) in shelf.jewels.iter().zip(Shelf::JEWEL_HALF).zip([ruby, silver, gold]) {
-            // 1.2 puts the gem's tip close to the bottom of its collision box.
-            let mesh = show.mesh(gem(half * 1.2));
+            // A gem spans -0.8 to 0.45 of its size: fill the collision box.
+            let size = half * 1.6;
+            let mut jewel = gem(size);
+            for v in &mut jewel.vertices {
+                v.position[1] += 0.175 * size;
+            }
+            let mesh = show.mesh(jewel);
             show.object(body, mesh, material);
         }
         let ring = show.mesh(torus(Shelf::RING_RADIUS, 0.022, 16, 48));
@@ -104,9 +114,9 @@ impl Show {
         let skin = show.material(texture::atlas([[196, 140, 108]; 6]), [1.0; 4], 0.0, 0.8);
 
         show.ground(grass);
-        let torso = show.mesh(cuboid(Cow::TORSO_HALF));
-        let head = show.mesh(cuboid(Cow::HEAD_HALF));
-        let leg = show.mesh(cuboid(Cow::LEG_HALF));
+        let torso = show.mesh(full_faces(cuboid(Cow::TORSO_HALF)));
+        let head = show.mesh(full_faces(cuboid(Cow::HEAD_HALF)));
+        let leg = show.mesh(full_faces(cuboid(Cow::LEG_HALF)));
         let fist = show.mesh(cuboid(Arm::HALF));
         show.object(&cow.torso, torso, hide);
         show.object(&cow.head, head, hide);
@@ -134,6 +144,13 @@ impl Show {
             self.step += 1;
         }
         self.sync();
+        // Once the arm has pulled back, take it out of the picture.
+        if let Some((_, arm)) = &self.punch {
+            if self.step >= SWING_AT + 45 {
+                let id = self.physics.bodies[arm.body].entity;
+                self.scene.objects.retain(|o| o.id != id);
+            }
+        }
         let view = self.camera.frame(self.camera_start + self.frame);
         self.frame += 1;
         Camera { position: view.position, forward: view.forward, fov_y_radians: 0.8, near: 0.05, far: 100.0 }
@@ -165,10 +182,23 @@ impl Show {
     fn ground(&mut self, material: u32) {
         let half = Vec3::new(12.0, 0.1, 12.0);
         let mesh = self.mesh(cuboid(half));
-        let mut transform = Transform::identity();
-        transform.position = Vec3::new(0.0, -half.y, 0.0);
-        self.scene.objects.push(SceneObject { id: EntityId(GROUND), transform, mesh, material });
+        self.prop(GROUND, mesh, material, Vec3::new(0.0, -half.y, 0.0));
     }
+
+    /// Scenery with no physics body.
+    fn prop(&mut self, id: u32, mesh: u32, material: u32, position: Vec3) {
+        let mut transform = Transform::identity();
+        transform.position = position;
+        self.scene.objects.push(SceneObject { id: EntityId(id), transform, mesh, material });
+    }
+}
+
+/// `cuboid` gives each face a sixth of the texture; stretch it back to all of it.
+fn full_faces(mut mesh: MeshData) -> MeshData {
+    for v in &mut mesh.vertices {
+        v.uv[0] = (v.uv[0] * 6.0).fract();
+    }
+    mesh
 }
 
 /// Simulate the whole show, handing every rendered RGB frame to `write`.
@@ -216,7 +246,7 @@ mod tests {
             let show = Show::by_name(name).unwrap();
             for o in &show.scene.objects {
                 assert!((o.mesh as usize) < show.meshes.len() && (o.material as usize) < show.materials.len());
-                assert!(o.id.0 == GROUND || show.physics.bodies.iter().any(|b| b.entity == o.id));
+                assert!(o.id.0 >= GROUND || show.physics.bodies.iter().any(|b| b.entity == o.id));
             }
         }
     }
