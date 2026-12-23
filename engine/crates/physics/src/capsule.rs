@@ -1,9 +1,16 @@
 //! C4: capsules (segment on local Y plus a radius) and ray casts.
 
-use crate::{collision::box_sphere, PhysicsWorld, RigidBody, Shape};
+use crate::{collision::box_sphere, scratch::List, PhysicsWorld, RigidBody, Shape};
 use engine_core::Vec3;
 
 type Hit = (Vec3, Vec3, f32);
+type Hits = List<Hit, 4>;
+
+fn hits(found: impl Iterator<Item = Hit>) -> Hits {
+    let mut out = Hits::new();
+    found.for_each(|h| out.push(h));
+    out
+}
 
 pub(crate) fn ends(c: &RigidBody, half: f32) -> [Vec3; 2] {
     let up = c.orientation.rotate(Vec3::new(0.0, half, 0.0));
@@ -30,15 +37,14 @@ pub(crate) fn sphere(c: &RigidBody, half: f32, s: &RigidBody) -> Option<Hit> {
     balls(closest(p, ends(c, half)), c.radius, p, s.radius)
 }
 
-pub(crate) fn plane(c: &RigidBody, half: f32, normal: Vec3, offset: f32) -> Vec<Hit> {
+pub(crate) fn plane(c: &RigidBody, half: f32, normal: Vec3, offset: f32) -> Hits {
     let n = normal.normalized();
-    ends(c, half)
+    hits(ends(c, half)
         .into_iter()
         .filter_map(|p| {
             let depth = c.radius - (n.dot(p) - offset);
             (depth > 0.0).then(|| (n, p - n * (c.radius - depth * 0.5), depth))
-        })
-        .collect()
+        }))
 }
 
 /// Closest points of two segments.
@@ -57,20 +63,19 @@ fn segments(a: [Vec3; 2], b: [Vec3; 2]) -> (Vec3, Vec3) {
 }
 
 /// Normal from capsule `a` to capsule `b`; two points when parallel.
-pub(crate) fn capsules(a: &RigidBody, ha: f32, b: &RigidBody, hb: f32) -> Vec<Hit> {
+pub(crate) fn capsules(a: &RigidBody, ha: f32, b: &RigidBody, hb: f32) -> Hits {
     let (sa, sb) = (ends(a, ha), ends(b, hb));
     let (u, v) = ((sa[1] - sa[0]).normalized(), (sb[1] - sb[0]).normalized());
-    let pairs = if u.dot(v).abs() > 0.999 {
-        vec![
-            (sa[0], closest(sa[0], sb)),
-            (sa[1], closest(sa[1], sb)),
-            (closest(sb[0], sa), sb[0]),
-            (closest(sb[1], sa), sb[1]),
-        ]
+    let mut pairs: List<(Vec3, Vec3), 4> = List::new();
+    if u.dot(v).abs() > 0.999 {
+        pairs.push((sa[0], closest(sa[0], sb)));
+        pairs.push((sa[1], closest(sa[1], sb)));
+        pairs.push((closest(sb[0], sa), sb[0]));
+        pairs.push((closest(sb[1], sa), sb[1]));
     } else {
-        vec![segments(sa, sb)]
-    };
-    let mut out: Vec<Hit> = Vec::new();
+        pairs.push(segments(sa, sb));
+    }
+    let mut out = Hits::new();
     for (p, q) in pairs {
         if let Some(hit) = balls(p, a.radius, q, b.radius) {
             if out.len() < 2 && out.iter().all(|o| (o.1 - hit.1).length() > 0.05) {
@@ -82,7 +87,7 @@ pub(crate) fn capsules(a: &RigidBody, ha: f32, b: &RigidBody, hb: f32) -> Vec<Hi
 }
 
 /// Normal from the box to the capsule.
-pub(crate) fn boxed(b: &RigidBody, h: Vec3, c: &RigidBody, half: f32) -> Vec<Hit> {
+pub(crate) fn boxed(b: &RigidBody, h: Vec3, c: &RigidBody, half: f32) -> Hits {
     let s = ends(c, half);
     let at = |t: f32| s[0] + (s[1] - s[0]) * t;
     // Signed distance to a box is convex along a segment: ternary search.
@@ -101,17 +106,17 @@ pub(crate) fn boxed(b: &RigidBody, h: Vec3, c: &RigidBody, half: f32) -> Vec<Hit
             lo += third;
         }
     }
-    let mut ts = vec![0.0, 1.0];
+    let mut ts: List<f32, 3> = List::new();
+    ts.push(0.0);
+    ts.push(1.0);
     if distance(at(lo)) < distance(at(0.0)).min(distance(at(1.0))) - 1e-3 {
         ts.push(lo);
     }
-    ts.into_iter()
-        .filter_map(|t| {
-            let mut probe = *c;
-            probe.transform.position = at(t);
-            box_sphere(b, h, &probe)
-        })
-        .collect()
+    hits(ts.into_iter().filter_map(|t| {
+        let mut probe = *c;
+        probe.transform.position = at(t);
+        box_sphere(b, h, &probe)
+    }))
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]

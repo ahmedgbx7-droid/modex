@@ -1,5 +1,6 @@
 //! C2: broadphase and narrowphase. Detection only; response is C3.
 
+use crate::scratch::{List, Scratch};
 use crate::{capsule, cross, RigidBody};
 use engine_core::Vec3;
 
@@ -25,10 +26,18 @@ pub struct Contact {
     pub depth: f32,
 }
 
-/// Candidate pairs: sweep and prune on X; planes pair with every dynamic body.
+/// Candidate pairs: sweep and prune; planes pair with every dynamic body.
 pub fn broadphase(bodies: &[RigidBody]) -> Vec<(usize, usize)> {
-    let mut boxes = Vec::new();
-    let mut planes = Vec::new();
+    let mut s = Scratch::default();
+    broadphase_into(bodies, &mut s);
+    s.pairs
+}
+
+pub(crate) fn broadphase_into(bodies: &[RigidBody], scratch: &mut Scratch) {
+    let Scratch { boxes, planes, pairs, .. } = scratch;
+    boxes.clear();
+    planes.clear();
+    pairs.clear();
     for (i, b) in bodies.iter().enumerate() {
         let c = b.transform.position;
         let e = match b.shape {
@@ -54,17 +63,32 @@ pub fn broadphase(bodies: &[RigidBody]) -> Vec<(usize, usize)> {
         };
         boxes.push((i, c - e, c + e));
     }
-    boxes.sort_by(|a, b| a.1.x.total_cmp(&b.1.x));
-    let mut pairs = Vec::new();
+    // Sweep along the axis where the bodies are most spread out.
+    let (mut sum, mut squares) = (Vec3::ZERO, Vec3::ZERO);
+    for &(_, min, _) in boxes.iter() {
+        sum += min;
+        squares += Vec3::new(min.x * min.x, min.y * min.y, min.z * min.z);
+    }
+    let spread = squares * boxes.len() as f32 - Vec3::new(sum.x * sum.x, sum.y * sum.y, sum.z * sum.z);
+    let axis = if spread.x >= spread.y && spread.x >= spread.z {
+        0
+    } else if spread.y >= spread.z {
+        1
+    } else {
+        2
+    };
+    let key = |v: Vec3| [v.x, v.y, v.z][axis];
+    boxes.sort_unstable_by(|a, b| key(a.1).total_cmp(&key(b.1)).then(a.0.cmp(&b.0)));
     for (n, &(i, min, max)) in boxes.iter().enumerate() {
         for &(j, min2, max2) in &boxes[n + 1..] {
-            if min2.x > max.x {
+            if key(min2) > key(max) {
                 break;
             }
             if bodies[i].is_static() && bodies[j].is_static() {
                 continue;
             }
-            if min.y <= max2.y && min2.y <= max.y && min.z <= max2.z && min2.z <= max.z {
+            let x = min.x <= max2.x && min2.x <= max.x;
+            if x && min.y <= max2.y && min2.y <= max.y && min.z <= max2.z && min2.z <= max.z {
                 pairs.push((i.min(j), i.max(j)));
             }
         }
@@ -72,7 +96,6 @@ pub fn broadphase(bodies: &[RigidBody]) -> Vec<(usize, usize)> {
             pairs.extend(planes.iter().map(|&p| (p, i)));
         }
     }
-    pairs
 }
 
 /// Append the contacts between bodies `i` and `j`.
@@ -185,7 +208,8 @@ pub(crate) fn box_sphere(b: &RigidBody, h: Vec3, s: &RigidBody) -> Option<(Vec3,
 }
 
 /// SAT over 15 axes, then face clipping or closest edge points.
-fn box_box(a: &RigidBody, ha: Vec3, b: &RigidBody, hb: Vec3) -> Vec<(Vec3, Vec3, f32)> {
+fn box_box(a: &RigidBody, ha: Vec3, b: &RigidBody, hb: Vec3) -> List<(Vec3, Vec3, f32), 8> {
+    let mut out = List::new();
     let (ua, ub) = (axes(a), axes(b));
     let (ea, eb) = ([ha.x, ha.y, ha.z], [hb.x, hb.y, hb.z]);
     let (ca, cb) = (a.transform.position, b.transform.position);
@@ -210,7 +234,7 @@ fn box_box(a: &RigidBody, ha: Vec3, b: &RigidBody, hb: Vec3) -> Vec<(Vec3, Vec3,
         }
         let depth = radius(&ua, &ea, n) + radius(&ub, &eb, n) - n.dot(d);
         if depth <= 0.0 {
-            return Vec::new();
+            return out;
         }
         // Prefer faces: they give stable multi-point manifolds.
         let score = if feature < 6 { depth } else { depth * 1.05 + 0.001 };
@@ -218,7 +242,7 @@ fn box_box(a: &RigidBody, ha: Vec3, b: &RigidBody, hb: Vec3) -> Vec<(Vec3, Vec3,
             best = Some((score, depth, n, feature));
         }
     }
-    let Some((_, depth, n, feature)) = best else { return Vec::new() };
+    let Some((_, depth, n, feature)) = best else { return out };
 
     if feature >= 6 {
         let (i, j) = ((feature - 6) / 3, (feature - 6) % 3);
@@ -234,7 +258,8 @@ fn box_box(a: &RigidBody, ha: Vec3, b: &RigidBody, hb: Vec3) -> Vec<(Vec3, Vec3,
         let (k, c, f) = (u.dot(v), u.dot(r), v.dot(r));
         let s = ((k * f - c) / (1.0 - k * k).max(1e-6)).clamp(-ea[i], ea[i]);
         let t = (k * s + f).clamp(-eb[j], eb[j]);
-        return vec![(n, (p1 + u * s + p2 + v * t) * 0.5, depth)];
+        out.push((n, (p1 + u * s + p2 + v * t) * 0.5, depth));
+        return out;
     }
 
     // Reference face belongs to the box that supplied the axis.
@@ -251,7 +276,10 @@ fn box_box(a: &RigidBody, ha: Vec3, b: &RigidBody, hb: Vec3) -> Vec<(Vec3, Vec3,
     let face = ci - ui[m] * (ei[m] * ui[m].dot(rn).signum());
     let (p, q) = ((m + 1) % 3, (m + 2) % 3);
     let (s, t) = (ui[p] * ei[p], ui[q] * ei[q]);
-    let mut poly = vec![face + s + t, face - s + t, face - s - t, face + s - t];
+    let mut poly: List<Vec3, 8> = List::new();
+    for v in [face + s + t, face - s + t, face - s - t, face + s - t] {
+        poly.push(v);
+    }
     for side in [(k + 1) % 3, (k + 2) % 3] {
         for sign in [1.0, -1.0] {
             let pn = ur[side] * sign;
@@ -259,17 +287,18 @@ fn box_box(a: &RigidBody, ha: Vec3, b: &RigidBody, hb: Vec3) -> Vec<(Vec3, Vec3,
         }
     }
     let plane = rn.dot(cr) + er[k];
-    poly.into_iter()
-        .filter_map(|v| {
-            let sep = rn.dot(v) - plane;
-            (sep <= 0.0).then(|| (n, v - rn * (sep * 0.5), -sep))
-        })
-        .collect()
+    for v in poly {
+        let sep = rn.dot(v) - plane;
+        if sep <= 0.0 {
+            out.push((n, v - rn * (sep * 0.5), -sep));
+        }
+    }
+    out
 }
 
 /// Keep the part of a polygon where `dot(n, p) <= limit`.
-fn clip(poly: &[Vec3], n: Vec3, limit: f32) -> Vec<Vec3> {
-    let mut out = Vec::with_capacity(8);
+fn clip(poly: &[Vec3], n: Vec3, limit: f32) -> List<Vec3, 8> {
+    let mut out = List::new();
     for (i, &p) in poly.iter().enumerate() {
         let q = poly[(i + 1) % poly.len()];
         let (dp, dq) = (n.dot(p) - limit, n.dot(q) - limit);

@@ -1,5 +1,6 @@
 //! C3: sequential impulses with warm starting, and island sleeping.
 
+use crate::scratch::Scratch;
 use crate::{cross, Contact, Joint, RigidBody};
 use engine_core::Vec3;
 
@@ -39,23 +40,25 @@ fn root(parent: &mut [usize], mut i: usize) -> usize {
 }
 
 /// An island of touching dynamic bodies sleeps or wakes as a whole.
-pub(crate) fn update_sleep(bodies: &mut [RigidBody], contacts: &[Contact], joints: &[Joint]) {
-    let mut parent: Vec<usize> = (0..bodies.len()).collect();
+pub(crate) fn update_sleep(bodies: &mut [RigidBody], contacts: &[Contact], joints: &[Joint], parent: &mut Vec<usize>, awake: &mut Vec<bool>) {
+    parent.clear();
+    parent.extend(0..bodies.len());
     let touching = contacts.iter().map(|c| (c.a, c.b));
     for (i, j) in touching.chain(joints.iter().map(|j| (j.a, j.b))) {
         if !bodies[i].is_static() && !bodies[j].is_static() {
-            let (a, b) = (root(&mut parent, i), root(&mut parent, j));
+            let (a, b) = (root(parent, i), root(parent, j));
             parent[a] = b;
         }
     }
-    let mut awake = vec![false; bodies.len()];
+    awake.clear();
+    awake.resize(bodies.len(), false);
     for i in 0..bodies.len() {
         if restless(&bodies[i]) {
-            awake[root(&mut parent, i)] = true;
+            awake[root(parent, i)] = true;
         }
     }
     for i in 0..bodies.len() {
-        let asleep = !awake[root(&mut parent, i)];
+        let asleep = !awake[root(parent, i)];
         let b = &mut bodies[i];
         if b.is_static() {
             continue;
@@ -79,7 +82,7 @@ pub(crate) fn update_timers(bodies: &mut [RigidBody], dt: f32) {
     }
 }
 
-struct Row {
+pub(crate) struct Row {
     a: usize,
     b: usize,
     point: Vec3,
@@ -111,20 +114,24 @@ fn push(bodies: &mut [RigidBody], r: &Row, impulse: Vec3) {
 
 pub(crate) fn solve(
     bodies: &mut [RigidBody],
-    contacts: &[Contact],
     joints: &[Joint],
     cache: &mut Vec<Cached>,
+    scratch: &mut Scratch,
     dt: f32,
     iterations: u32,
 ) {
     let active = |b: &RigidBody| !b.is_static() && !b.asleep;
-    let mut rows = Vec::with_capacity(contacts.len());
-    let mut kept = Vec::new();
-    for c in contacts {
+    let Scratch { contacts, rows, kept, .. } = scratch;
+    rows.clear();
+    kept.clear();
+    for c in contacts.iter() {
         let (a, b) = (&bodies[c.a], &bodies[c.b]);
-        let old = cache.iter().find(|o| {
-            o.a == c.a && o.b == c.b && (o.point - c.point).length() < 0.05
-        });
+        // The cache is sorted by pair, so look only at this pair's entries.
+        let start = cache.partition_point(|o| (o.a, o.b) < (c.a, c.b));
+        let old = cache[start..]
+            .iter()
+            .take_while(|o| (o.a, o.b) == (c.a, c.b))
+            .find(|o| (o.point - c.point).length() < 0.05);
         if !active(a) && !active(b) {
             // Keep sleeping impulses so a woken stack starts warm.
             kept.extend(old.copied());
@@ -164,7 +171,7 @@ pub(crate) fn solve(
         rows.push(row);
     }
     // Warm start only after every bounce speed has been measured.
-    for r in &rows {
+    for r in rows.iter() {
         let j = r.dir[0] * r.impulse[0] + r.dir[1] * r.impulse[1] + r.dir[2] * r.impulse[2];
         push(bodies, r, j);
     }
@@ -172,7 +179,7 @@ pub(crate) fn solve(
         for joint in joints {
             joint.solve(bodies, dt);
         }
-        for r in &mut rows {
+        for r in rows.iter_mut() {
             for k in [1, 2, 0] {
                 let speed = relative_velocity(bodies, r).dot(r.dir[k]);
                 let target = if k == 0 { r.target } else { 0.0 };
@@ -196,7 +203,8 @@ pub(crate) fn solve(
         normal: r.impulse[0],
         friction: r.dir[1] * r.impulse[1] + r.dir[2] * r.impulse[2],
     }));
-    *cache = kept;
+    kept.sort_unstable_by_key(|o| (o.a, o.b));
+    std::mem::swap(cache, kept);
 }
 
 #[cfg(test)]

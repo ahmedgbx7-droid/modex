@@ -3,6 +3,7 @@ mod ccd;
 mod collision;
 mod joints;
 mod math;
+mod scratch;
 mod solver;
 
 pub use collision::{broadphase, collide, Contact, Shape};
@@ -187,11 +188,12 @@ pub struct PhysicsWorld {
     pub joints: Vec<Joint>,
     accumulator: f32,
     cache: Vec<solver::Cached>,
+    scratch: scratch::Scratch,
 }
 
 impl PhysicsWorld {
     pub fn new(config: PhysicsConfig) -> Self {
-        Self { config, bodies: Vec::new(), joints: Vec::new(), accumulator: 0.0, cache: Vec::new() }
+        Self { config, bodies: Vec::new(), joints: Vec::new(), accumulator: 0.0, cache: Vec::new(), scratch: Default::default() }
     }
 
     pub fn add_body(&mut self, body: RigidBody) {
@@ -200,15 +202,22 @@ impl PhysicsWorld {
 
     /// Contacts between the bodies at their current poses.
     pub fn contacts(&self) -> Vec<Contact> {
-        let mut out = Vec::new();
-        for (i, j) in broadphase(&self.bodies) {
+        let mut scratch = scratch::Scratch::default();
+        self.find_contacts(&mut scratch);
+        scratch.contacts
+    }
+
+    fn find_contacts(&self, scratch: &mut scratch::Scratch) {
+        collision::broadphase_into(&self.bodies, scratch);
+        let scratch::Scratch { pairs, contacts, .. } = scratch;
+        contacts.clear();
+        for &(i, j) in pairs.iter() {
             // Jointed bodies do not collide with each other.
             let joined = |c: &Joint| (c.a.min(c.b), c.a.max(c.b)) == (i.min(j), i.max(j));
             if !self.joints.iter().any(joined) {
-                collide(&self.bodies, i, j, &mut out);
+                collide(&self.bodies, i, j, contacts);
             }
         }
-        out
     }
 
     /// Run as many fixed steps as `elapsed` allows and return the count.
@@ -232,18 +241,20 @@ impl PhysicsWorld {
 
     pub fn step_fixed(&mut self) {
         let (gravity, dt) = (self.config.gravity, self.config.fixed_dt);
-        let contacts = self.contacts();
-        solver::update_sleep(&mut self.bodies, &contacts, &self.joints);
+        let mut s = std::mem::take(&mut self.scratch);
+        self.find_contacts(&mut s);
+        solver::update_sleep(&mut self.bodies, &s.contacts, &self.joints, &mut s.parent, &mut s.awake);
         for body in &mut self.bodies {
             body.integrate_velocity(gravity, dt);
         }
         let (joints, cache) = (&self.joints, &mut self.cache);
-        solver::solve(&mut self.bodies, &contacts, joints, cache, dt, self.config.iterations);
+        solver::solve(&mut self.bodies, joints, cache, &mut s, dt, self.config.iterations);
         ccd::limit_travel(&mut self.bodies, dt);
         for body in &mut self.bodies {
             body.integrate_position(dt);
         }
         solver::update_timers(&mut self.bodies, dt);
+        self.scratch = s;
     }
 }
 
