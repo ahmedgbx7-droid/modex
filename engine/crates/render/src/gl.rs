@@ -1,20 +1,122 @@
-//! Runtime GLES3 symbol loading. Android does not require a link-time GLES dependency.
-#[cfg(target_os="android")]
-mod imp {
- use std::{ffi::{c_char,CString},mem,os::raw::{c_int,c_void}};
- type U=u32; type I=i32; type S=i32;
- const RTLD_NOW:c_int=2; const VERTEX:U=0x8B31; const FRAGMENT:U=0x8B30; const COMPILE:U=0x8B81; const LINK:U=0x8B82;
- #[link(name="dl")] extern "C" { fn dlopen(name:*const c_char,flags:c_int)->*mut c_void; fn dlsym(handle:*mut c_void,name:*const c_char)->*mut c_void; }
- type Shader=unsafe extern "C" fn(U)->U; type Source=unsafe extern "C" fn(U,S,*const *const c_char,*const I); type Compile=unsafe extern "C" fn(U); type Get=unsafe extern "C" fn(U,U,*mut I); type Program=unsafe extern "C" fn()->U; type Attach=unsafe extern "C" fn(U,U); type Link=unsafe extern "C" fn(U); type View=unsafe extern "C" fn(I,I,S,S); type ClearColor=unsafe extern "C" fn(f32,f32,f32,f32); type Clear=unsafe extern "C" fn(U); type Read=unsafe extern "C" fn(I,I,S,S,U,U,*mut c_void);
- pub struct GlApi { shader:Shader,source:Source,compile:Compile,get:Get,program:Program,attach:Attach,link:Link,view:View,clear_color:ClearColor,clear:Clear,read:Read }
- impl GlApi {
-  unsafe fn sym<T:Copy>(h:*mut c_void,n:&str)->Result<T,String>{let n=CString::new(n).unwrap();let p=dlsym(h,n.as_ptr());if p.is_null(){Err(format!("missing GLES symbol {n:?}"))}else{Ok(mem::transmute_copy(&p))}}
-  pub unsafe fn load()->Result<Self,String>{let n=CString::new("libGLESv3.so").unwrap();let h=dlopen(n.as_ptr(),RTLD_NOW);if h.is_null(){return Err("dlopen libGLESv3.so failed".into())}Ok(Self{shader:Self::sym(h,"glCreateShader")?,source:Self::sym(h,"glShaderSource")?,compile:Self::sym(h,"glCompileShader")?,get:Self::sym(h,"glGetShaderiv")?,program:Self::sym(h,"glCreateProgram")?,attach:Self::sym(h,"glAttachShader")?,link:Self::sym(h,"glLinkProgram")?,view:Self::sym(h,"glViewport")?,clear_color:Self::sym(h,"glClearColor")?,clear:Self::sym(h,"glClear")?,read:Self::sym(h,"glReadPixels")?})}
-  pub unsafe fn compile_program(&self,vs:&str,fs:&str)->Result<u32,String>{let make=|kind,src:&str|->Result<u32,String>{let s=(self.shader)(kind);let c=CString::new(src).unwrap();let p=c.as_ptr();(self.source)(s,1,&p,std::ptr::null());(self.compile)(s);let mut ok=0;(self.get)(s,COMPILE,&mut ok);if ok==0{Err("GLES shader compilation failed".into())}else{Ok(s)}};let v=make(VERTEX,vs)?;let f=make(FRAGMENT,fs)?;let p=(self.program)();(self.attach)(p,v);(self.attach)(p,f);(self.link)(p);let mut ok=0;(self.get)(p,LINK,&mut ok);if ok==0{Err("GLES program link failed".into())}else{Ok(p)}}
-  pub unsafe fn begin(&self,w:u32,h:u32){(self.view)(0,0,w as S,h as S);(self.clear_color)(0.04,0.05,0.08,1.0);(self.clear)(0x4000|0x0100);}
-  pub unsafe fn read_rgb(&self,w:u32,h:u32,out:&mut [u8]){(self.read)(0,0,w as S,h as S,0x1907,0x1401,out.as_mut_ptr().cast());}
- }
+//! EGL and GLES 3.0 entry points, loaded at run time (Android and Linux).
+
+use std::ffi::{c_char, c_void, CString};
+
+pub struct Library(*mut c_void);
+
+#[cfg(any(target_os = "android", target_os = "linux"))]
+#[link(name = "dl")]
+extern "C" {
+    fn dlopen(name: *const c_char, flags: i32) -> *mut c_void;
+    fn dlsym(handle: *mut c_void, name: *const c_char) -> *mut c_void;
 }
-#[cfg(not(target_os="android"))]
-mod imp { pub struct GlApi; impl GlApi { pub unsafe fn load()->Result<Self,String>{Ok(Self)} pub unsafe fn compile_program(&self,_:&str,_:&str)->Result<u32,String>{Ok(1)} pub unsafe fn begin(&self,_:u32,_:u32){} pub unsafe fn read_rgb(&self,_:u32,_:u32,out:&mut [u8]){out.fill(0);} } }
-pub use imp::GlApi;
+
+impl Library {
+    /// Open the first of `names` that loads.
+    pub fn open(names: &[&str]) -> Result<Self, String> {
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        for name in names {
+            let name = CString::new(*name).map_err(|e| e.to_string())?;
+            let handle = unsafe { dlopen(name.as_ptr(), 2) };
+            if !handle.is_null() {
+                return Ok(Self(handle));
+            }
+        }
+        Err(format!("cannot load any of {names:?}"))
+    }
+
+    fn symbol(&self, name: &str) -> Result<*mut c_void, String> {
+        let c = CString::new(name).map_err(|e| e.to_string())?;
+        #[cfg(any(target_os = "android", target_os = "linux"))]
+        {
+            let p = unsafe { dlsym(self.0, c.as_ptr()) };
+            if !p.is_null() {
+                return Ok(p);
+            }
+        }
+        let _ = (self.0, c);
+        Err(format!("missing symbol {name}"))
+    }
+}
+
+macro_rules! api {
+    ($name:ident { $($f:ident = $sym:literal ($($a:ty),*) $(-> $r:ty)?;)* }) => {
+        pub struct $name { $(pub $f: unsafe extern "C" fn($($a),*) $(-> $r)?,)* }
+        impl $name {
+            pub fn load(lib: &Library) -> Result<Self, String> {
+                // Each pointer is transmuted to the C signature of that symbol.
+                unsafe {
+                    Ok(Self { $($f: std::mem::transmute::<*mut c_void, unsafe extern "C" fn($($a),*) $(-> $r)?>(lib.symbol($sym)?),)* })
+                }
+            }
+        }
+    };
+}
+
+pub type P = *mut c_void;
+
+api!(Egl {
+    get_display = "eglGetDisplay"(P) -> P;
+    initialize = "eglInitialize"(P, *mut i32, *mut i32) -> u32;
+    choose_config = "eglChooseConfig"(P, *const i32, *mut P, i32, *mut i32) -> u32;
+    window_surface = "eglCreateWindowSurface"(P, P, P, *const i32) -> P;
+    pbuffer_surface = "eglCreatePbufferSurface"(P, P, *const i32) -> P;
+    create_context = "eglCreateContext"(P, P, P, *const i32) -> P;
+    make_current = "eglMakeCurrent"(P, P, P, P) -> u32;
+    swap_buffers = "eglSwapBuffers"(P, P) -> u32;
+    destroy_surface = "eglDestroySurface"(P, P) -> u32;
+    destroy_context = "eglDestroyContext"(P, P) -> u32;
+});
+
+api!(Gl {
+    enable = "glEnable"(u32);
+    viewport = "glViewport"(i32, i32, i32, i32);
+    clear_color = "glClearColor"(f32, f32, f32, f32);
+    clear = "glClear"(u32);
+    get_integer = "glGetIntegerv"(u32, *mut i32);
+    get_error = "glGetError"() -> u32;
+    create_shader = "glCreateShader"(u32) -> u32;
+    shader_source = "glShaderSource"(u32, i32, *const *const c_char, *const i32);
+    compile_shader = "glCompileShader"(u32);
+    get_shader = "glGetShaderiv"(u32, u32, *mut i32);
+    shader_log = "glGetShaderInfoLog"(u32, i32, *mut i32, *mut c_char);
+    create_program = "glCreateProgram"() -> u32;
+    attach_shader = "glAttachShader"(u32, u32);
+    link_program = "glLinkProgram"(u32);
+    get_program = "glGetProgramiv"(u32, u32, *mut i32);
+    use_program = "glUseProgram"(u32);
+    uniform_location = "glGetUniformLocation"(u32, *const c_char) -> i32;
+    uniform_1i = "glUniform1i"(i32, i32);
+    uniform_2f = "glUniform2f"(i32, f32, f32);
+    uniform_3f = "glUniform3f"(i32, f32, f32, f32);
+    uniform_4f = "glUniform4f"(i32, f32, f32, f32, f32);
+    uniform_matrix = "glUniformMatrix4fv"(i32, i32, u8, *const f32);
+    gen_vertex_arrays = "glGenVertexArrays"(i32, *mut u32);
+    bind_vertex_array = "glBindVertexArray"(u32);
+    delete_vertex_arrays = "glDeleteVertexArrays"(i32, *const u32);
+    gen_buffers = "glGenBuffers"(i32, *mut u32);
+    bind_buffer = "glBindBuffer"(u32, u32);
+    buffer_data = "glBufferData"(u32, isize, *const c_void, u32);
+    delete_buffers = "glDeleteBuffers"(i32, *const u32);
+    enable_attribute = "glEnableVertexAttribArray"(u32);
+    attribute_pointer = "glVertexAttribPointer"(u32, i32, u32, u8, i32, *const c_void);
+    draw_elements = "glDrawElements"(u32, i32, u32, *const c_void);
+    gen_textures = "glGenTextures"(i32, *mut u32);
+    active_texture = "glActiveTexture"(u32);
+    bind_texture = "glBindTexture"(u32, u32);
+    tex_image = "glTexImage2D"(u32, i32, i32, i32, i32, i32, u32, u32, *const c_void);
+    tex_storage = "glTexStorage2D"(u32, i32, u32, i32, i32);
+    tex_parameter = "glTexParameteri"(u32, u32, i32);
+    generate_mipmap = "glGenerateMipmap"(u32);
+    delete_textures = "glDeleteTextures"(i32, *const u32);
+    gen_framebuffers = "glGenFramebuffers"(i32, *mut u32);
+    bind_framebuffer = "glBindFramebuffer"(u32, u32);
+    framebuffer_texture = "glFramebufferTexture2D"(u32, u32, u32, u32, i32);
+    framebuffer_renderbuffer = "glFramebufferRenderbuffer"(u32, u32, u32, u32);
+    framebuffer_status = "glCheckFramebufferStatus"(u32) -> u32;
+    gen_renderbuffers = "glGenRenderbuffers"(i32, *mut u32);
+    bind_renderbuffer = "glBindRenderbuffer"(u32, u32);
+    storage_multisample = "glRenderbufferStorageMultisample"(u32, i32, u32, i32, i32);
+    blit = "glBlitFramebuffer"(i32, i32, i32, i32, i32, i32, i32, i32, u32, u32);
+    read_pixels = "glReadPixels"(i32, i32, i32, i32, u32, u32, *mut c_void);
+});

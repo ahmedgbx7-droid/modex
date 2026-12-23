@@ -1,0 +1,24 @@
+name: engine-render
+on:
+  workflow_dispatch:
+  push:
+    paths: ["engine/crates/render/**", ".github/workflows/engine-render.yml"]
+jobs:
+  cube:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: armv7-linux-androideabi
+      - run: |
+          export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang
+          cargo build --release -p engine-render --example cube --target armv7-linux-androideabi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cube-armv7
+          path: engine/target/armv7-linux-androideabi/release/examples/cube
+          if-no-files-found: error
