@@ -1,3 +1,4 @@
+#![allow(dead_code)]
 //! GPU renderer for the Modex 3D engine.
 mod egl; mod gl; mod gles; mod material; mod math; mod mesh; mod texture;
 pub use egl::{EglContext,EglError}; pub use gles::{GlesError,GlesRenderer}; pub use material::{AmbientLight,DirectionalLight,Material}; pub use math::{Frustum,Mat4}; pub use mesh::{Mesh,Vertex}; pub use texture::Texture;
