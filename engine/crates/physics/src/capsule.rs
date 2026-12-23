@@ -130,7 +130,7 @@ fn ray_sphere(o: Vec3, d: Vec3, c: Vec3, r: f32) -> Option<f32> {
     (k > 0.0 && b < 0.0 && disc >= 0.0).then(|| -b - disc.sqrt())
 }
 
-fn ray_body(body: &RigidBody, o: Vec3, d: Vec3) -> Option<(f32, Vec3)> {
+pub(crate) fn ray_body(body: &RigidBody, o: Vec3, d: Vec3) -> Option<(f32, Vec3)> {
     let c = body.transform.position;
     match body.shape {
         Shape::Sphere => {

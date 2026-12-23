@@ -1,4 +1,5 @@
 mod capsule;
+mod ccd;
 mod collision;
 mod joints;
 mod math;
@@ -36,6 +37,8 @@ pub struct RigidBody {
     pub friction: f32,
     pub asleep: bool,
     pub sleep_time: f32,
+    /// Fraction of this step's motion allowed by continuous collision.
+    travel: f32,
 }
 
 impl RigidBody {
@@ -63,6 +66,7 @@ impl RigidBody {
             friction: 0.5,
             asleep: false,
             sleep_time: 0.0,
+            travel: 1.0,
         }
     }
 
@@ -146,7 +150,7 @@ impl RigidBody {
 
     fn integrate_position(&mut self, dt: f32) {
         if !self.is_static() && !self.asleep {
-            self.transform.position += self.velocity * dt;
+            self.transform.position += self.velocity * (dt * self.travel);
             if self.angular_velocity != Vec3::ZERO {
                 self.orientation = self.orientation.integrate(self.angular_velocity, dt);
                 self.transform.rotation = self.orientation.to_euler();
@@ -235,6 +239,7 @@ impl PhysicsWorld {
         }
         let (joints, cache) = (&self.joints, &mut self.cache);
         solver::solve(&mut self.bodies, &contacts, joints, cache, dt, self.config.iterations);
+        ccd::limit_travel(&mut self.bodies, dt);
         for body in &mut self.bodies {
             body.integrate_position(dt);
         }
