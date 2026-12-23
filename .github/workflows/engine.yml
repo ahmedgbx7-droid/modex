@@ -20,7 +20,7 @@ jobs:
           packages: ndk;26.3.11579264
       - run: cargo test --workspace
       - name: Configure Android ARMv7 linker
-        run: echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=$ANDROID_NDK_ROOT/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang" >> "$GITHUB_ENV"
+        run: echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang" >> "$GITHUB_ENV"
       - run: cargo build --workspace --target armv7-linux-androideabi
       - uses: actions/upload-artifact@v4
         with:
