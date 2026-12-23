@@ -214,7 +214,7 @@ fn box_box(a: &RigidBody, ha: Vec3, b: &RigidBody, hb: Vec3) -> Vec<(Vec3, Vec3,
         }
         // Prefer faces: they give stable multi-point manifolds.
         let score = if feature < 6 { depth } else { depth * 1.05 + 0.001 };
-        if best.map_or(true, |(s, ..)| score < s - 1e-5) {
+        if !matches!(best, Some((s, ..)) if score >= s - 1e-5) {
             best = Some((score, depth, n, feature));
         }
     }
