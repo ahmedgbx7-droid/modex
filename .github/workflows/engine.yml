@@ -27,3 +27,28 @@ jobs:
           name: engine-armv7
           path: engine/target/armv7-linux-androideabi/debug/*.so
           if-no-files-found: error
+      - name: Build runnable armv7 executables
+        run: cargo build --release --target armv7-linux-androideabi -p engine-physics --example bench -p engine-app --example render_video
+      - name: Pack phone binaries
+        run: |
+          stage="${RUNNER_TEMP}/phone-bin"
+          mkdir -p "$stage"
+          cp target/armv7-linux-androideabi/release/examples/bench "$stage/physics_bench"
+          cp target/armv7-linux-androideabi/release/examples/render_video "$stage/render_video"
+          python3 - << 'PY'
+          import os, zipfile
+          stage = os.environ["RUNNER_TEMP"] + "/phone-bin"
+          os.makedirs("target", exist_ok=True)
+          with zipfile.ZipFile("target/engine-armv7-bin.zip", "w", zipfile.ZIP_DEFLATED) as z:
+              for name in ("physics_bench", "render_video"):
+                  path = os.path.join(stage, name)
+                  info = zipfile.ZipInfo(name)
+                  info.external_attr = 0o100755 << 16
+                  with open(path, "rb") as f:
+                      z.writestr(info, f.read())
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine-armv7-bin
+          path: engine/target/engine-armv7-bin.zip
+          if-no-files-found: error
