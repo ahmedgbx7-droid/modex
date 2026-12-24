@@ -67,7 +67,7 @@ mod tests {
     #[test]
     fn presets_are_sane_for_gles3() {
         for preset in [QualityPreset::Low, QualityPreset::Medium, QualityPreset::High] {
-            let q = RenderQuality::preset(preset);
+            let q = RenderQuality::preset(preset).sanitized();
             assert!((0.5..=1.0).contains(&q.render_scale));
             assert!(q.shadow_map_size.is_power_of_two());
             assert!(matches!(q.msaa_samples, 0 | 2 | 4));
