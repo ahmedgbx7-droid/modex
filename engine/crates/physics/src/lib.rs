@@ -2,6 +2,7 @@
 mod capsule;
 mod ccd;
 mod collision;
+mod controller;
 pub mod demo;
 mod joints;
 mod math;
@@ -9,6 +10,7 @@ mod scratch;
 mod solver;
 pub use collision::{broadphase, collide, Contact, Shape};
 pub use capsule::RayHit;
+pub use controller::{CharacterConfig, CharacterController};
 pub use joints::{Joint, JointKind};
 pub use math::{cross, Quat};
 use engine_core::{EntityId, Transform, Vec3};
