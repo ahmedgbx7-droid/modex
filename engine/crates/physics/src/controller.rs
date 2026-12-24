@@ -64,7 +64,8 @@ impl CharacterController {
     /// "dt" is the frame time in seconds.
     pub fn update(&mut self, w: &mut PhysicsWorld, wish_dir: Vec3, jump: bool, dt: f32) {
         let hit = self.ground_probe(w);
-        self.grounded = hit.is_some();
+        let rising = w.bodies[self.body].velocity.y > 0.1;
+        self.grounded = hit.is_some() && !rising;
         self.ground_normal = hit.map(|h| h.normal).unwrap_or(Vec3::new(0.0, 1.0, 0.0));
 
         // Flatten the wish direction onto the horizontal plane.
@@ -165,7 +166,9 @@ mod tests {
         for _ in 0..30 {
             cc.update(&mut w, Vec3::ZERO, false, 1.0 / 60.0);
         }
-        assert!(w.bodies[1].transform.position.length() < 0.2);
+        let rest = w.bodies[1].transform.position;
+        assert!(rest.x.abs() < 0.2 && rest.z.abs() < 0.2, "no drift, {:?}", rest);
+        assert!((rest.y - 1.0).abs() < 0.15, "rests on the floor, y={}", rest.y);
         assert!(cc.grounded);
     }
 
@@ -190,7 +193,7 @@ mod tests {
         let mut w = world();
         w.add_body(RigidBody::plane(EntityId(9), Vec3::new(0.0, 1.0, 0.0), 0.0));
         w.add_body(player(0.0, 1.05));
-        let wall = RigidBody::plane(EntityId(10), Vec3::new(1.0, 0.0, 0.0), -2.0);
+        let wall = RigidBody::plane(EntityId(10), Vec3::new(1.0, 0.0, 0.0), 2.0);
         w.add_body(wall);
         let mut cc = CharacterController::new(1);
         for _ in 0..60 {
