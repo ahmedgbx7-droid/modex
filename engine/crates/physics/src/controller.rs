@@ -175,7 +175,7 @@ mod tests {
         w.add_body(RigidBody::plane(EntityId(9), Vec3::new(0.0, 1.0, 0.0), 0.0));
         w.add_body(player(0.0, 1.05));
         let mut cc = CharacterController::new(1);
-        let mut peak = 1.05;
+        let mut peak: f32 = 1.05;
         for i in 0..180 {
             cc.update(&mut w, Vec3::ZERO, i == 0, 1.0 / 60.0);
             peak = peak.max(w.bodies[1].transform.position.y);
