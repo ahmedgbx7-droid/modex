@@ -86,8 +86,13 @@ pub(crate) struct Row {
     a: usize,
     b: usize,
     point: Vec3,
-    ra: Vec3,
-    rb: Vec3,
+    /// `ra x dir` and `rb x dir`, and the same after inverse inertia.
+    arm_a: [Vec3; 3],
+    arm_b: [Vec3; 3],
+    spin_a: [Vec3; 3],
+    spin_b: [Vec3; 3],
+    inv_a: f32,
+    inv_b: f32,
     /// Normal followed by two tangents.
     dir: [Vec3; 3],
     mass: [f32; 3],
@@ -96,20 +101,23 @@ pub(crate) struct Row {
     friction: f32,
 }
 
-fn relative_velocity(bodies: &[RigidBody], r: &Row) -> Vec3 {
+/// Speed of `b` relative to `a` along direction `k`.
+#[inline]
+fn speed_along(bodies: &[RigidBody], r: &Row, k: usize) -> f32 {
     let (a, b) = (&bodies[r.a], &bodies[r.b]);
-    b.velocity + cross(b.angular_velocity, r.rb) - a.velocity - cross(a.angular_velocity, r.ra)
+    r.dir[k].dot(b.velocity - a.velocity) + b.angular_velocity.dot(r.arm_b[k])
+        - a.angular_velocity.dot(r.arm_a[k])
 }
 
-fn push(bodies: &mut [RigidBody], r: &Row, impulse: Vec3) {
-    for (i, arm, j) in [(r.a, r.ra, impulse * -1.0), (r.b, r.rb, impulse)] {
-        let body = &mut bodies[i];
-        if !body.is_static() {
-            body.velocity += j * body.inverse_mass;
-            let spin = body.apply_inverse_inertia(cross(arm, j));
-            body.angular_velocity += spin;
-        }
-    }
+/// Apply an impulse of size `j` along direction `k`. Static sides have zero mass terms.
+#[inline]
+fn push(bodies: &mut [RigidBody], r: &Row, k: usize, j: f32) {
+    let a = &mut bodies[r.a];
+    a.velocity += r.dir[k] * (-j * r.inv_a);
+    a.angular_velocity += r.spin_a[k] * -j;
+    let b = &mut bodies[r.b];
+    b.velocity += r.dir[k] * (j * r.inv_b);
+    b.angular_velocity += r.spin_b[k] * j;
 }
 
 pub(crate) fn solve(
@@ -142,11 +150,15 @@ pub(crate) fn solve(
         let t = cross(n, axis).normalized();
         let dir = [n, t, cross(n, t)];
         let (ra, rb) = (c.point - a.transform.position, c.point - b.transform.position);
-        let mass = dir.map(|d| {
-            let turn = |body: &RigidBody, r: Vec3| {
-                d.dot(cross(body.apply_inverse_inertia(cross(r, d)), r))
-            };
-            let k = a.inverse_mass + b.inverse_mass + turn(a, ra) + turn(b, rb);
+        let arm_a = dir.map(|d| cross(ra, d));
+        let arm_b = dir.map(|d| cross(rb, d));
+        let spin = |body: &RigidBody, arm: Vec3| {
+            if body.is_static() { Vec3::ZERO } else { body.apply_inverse_inertia(arm) }
+        };
+        let spin_a = arm_a.map(|v| spin(a, v));
+        let spin_b = arm_b.map(|v| spin(b, v));
+        let mass = [0, 1, 2].map(|i| {
+            let k = a.inverse_mass + b.inverse_mass + arm_a[i].dot(spin_a[i]) + arm_b[i].dot(spin_b[i]);
             if k > 0.0 { 1.0 / k } else { 0.0 }
         });
         let impulse = old.map_or([0.0; 3], |o| {
@@ -156,15 +168,19 @@ pub(crate) fn solve(
             a: c.a,
             b: c.b,
             point: c.point,
-            ra,
-            rb,
+            arm_a,
+            arm_b,
+            spin_a,
+            spin_b,
+            inv_a: a.inverse_mass,
+            inv_b: b.inverse_mass,
             dir,
             mass,
             impulse,
             target: BETA / dt * (c.depth - SLOP).max(0.0),
             friction: (a.friction * b.friction).max(0.0).sqrt(),
         };
-        let speed = relative_velocity(bodies, &row).dot(n);
+        let speed = speed_along(bodies, &row, 0);
         if speed < -BOUNCE_SPEED {
             row.target = row.target.max(-speed * a.restitution.max(b.restitution));
         }
@@ -172,8 +188,9 @@ pub(crate) fn solve(
     }
     // Warm start only after every bounce speed has been measured.
     for r in rows.iter() {
-        let j = r.dir[0] * r.impulse[0] + r.dir[1] * r.impulse[1] + r.dir[2] * r.impulse[2];
-        push(bodies, r, j);
+        for k in 0..3 {
+            push(bodies, r, k, r.impulse[k]);
+        }
     }
     for _ in 0..iterations {
         for joint in joints {
@@ -181,7 +198,7 @@ pub(crate) fn solve(
         }
         for r in rows.iter_mut() {
             for k in [1, 2, 0] {
-                let speed = relative_velocity(bodies, r).dot(r.dir[k]);
+                let speed = speed_along(bodies, r, k);
                 let target = if k == 0 { r.target } else { 0.0 };
                 let mut total = r.impulse[k] + (target - speed) * r.mass[k];
                 total = if k == 0 {
@@ -192,7 +209,7 @@ pub(crate) fn solve(
                 };
                 let delta = total - r.impulse[k];
                 r.impulse[k] = total;
-                push(bodies, r, r.dir[k] * delta);
+                push(bodies, r, k, delta);
             }
         }
     }
