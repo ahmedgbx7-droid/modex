@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/core", "crates/physics", "crates/render", "crates/app", "crates/assets"]
+members = ["crates/core", "crates/physics", "crates/render", "crates/app", "crates/assets", "crates/pathtrace"]
 
 [workspace.package]
 version = "0.1.0"
@@ -12,6 +12,7 @@ engine-core = { path = "crates/core" }
 engine-physics = { path = "crates/physics" }
 engine-render = { path = "crates/render" }
 engine-assets = { path = "crates/assets" }
+engine-pathtrace = { path = "crates/pathtrace" }
 
 [profile.release]
 lto = true

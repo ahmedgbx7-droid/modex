@@ -19,6 +19,13 @@ jobs:
         with:
           packages: ndk;26.3.11579264
       - run: cargo test --workspace
+      - name: Test render of the glass bottle
+        run: cargo run --release -p engine-pathtrace --example pathtrace -- target/perfume-pt.png 540 675 128
+      - uses: actions/upload-artifact@v4
+        with:
+          name: pathtrace-preview
+          path: engine/target/perfume-pt.png
+          if-no-files-found: error
       - name: Configure Android ARMv7 linker
         run: echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang" >> "$GITHUB_ENV"
       - run: cargo build --workspace --target armv7-linux-androideabi
@@ -28,19 +35,20 @@ jobs:
           path: engine/target/armv7-linux-androideabi/debug/*.so
           if-no-files-found: error
       - name: Build runnable armv7 executables
-        run: cargo build --release --target armv7-linux-androideabi -p engine-physics --example bench -p engine-app --example render_video
+        run: cargo build --release --target armv7-linux-androideabi -p engine-physics --example bench -p engine-app --example render_video -p engine-pathtrace --example pathtrace
       - name: Pack phone binaries
         run: |
           stage="${RUNNER_TEMP}/phone-bin"
           mkdir -p "$stage"
           cp target/armv7-linux-androideabi/release/examples/bench "$stage/physics_bench"
           cp target/armv7-linux-androideabi/release/examples/render_video "$stage/render_video"
+          cp target/armv7-linux-androideabi/release/examples/pathtrace "$stage/pathtrace"
           python3 - << 'PY'
           import os, zipfile
           stage = os.environ["RUNNER_TEMP"] + "/phone-bin"
           os.makedirs("target", exist_ok=True)
           with zipfile.ZipFile("target/engine-armv7-bin.zip", "w", zipfile.ZIP_DEFLATED) as z:
-              for name in ("physics_bench", "render_video"):
+              for name in ("physics_bench", "render_video", "pathtrace"):
                   path = os.path.join(stage, name)
                   info = zipfile.ZipInfo(name)
                   info.external_attr = 0o100755 << 16
