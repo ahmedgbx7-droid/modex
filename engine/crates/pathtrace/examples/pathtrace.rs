@@ -23,7 +23,7 @@ fn render_file(args: &[String]) -> Result<(), String> {
     let number = |i: usize, default: u32| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(default).max(1);
     let (width, height, samples) = (number(3, 540), number(4, 405), number(5, 64));
     let time = args.get(6).and_then(|a| a.parse().ok()).unwrap_or(0.0);
-    let (scene, camera) = engine_pathtrace::from_scene(&engine_scene::Scene::parse(&text)?, time)?;
+    let (scene, camera) = engine_pathtrace::from_scene(&engine_scene::Scene::parse_in(&text, std::path::Path::new(path).parent())?, time)?;
     let rgb = scene.render(&camera, width, height, samples);
     std::fs::write(out, png::encode(width, height, &rgb)).map_err(|e| format!("{out}: {e}"))
 }

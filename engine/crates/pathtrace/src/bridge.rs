@@ -18,8 +18,8 @@ pub fn from_scene(source: &engine_scene::Scene, time: f32) -> Result<(Scene, Cam
         let point = |x, y, z| source.point(i, time, Vec3::new(x, y, z));
         match &object.kind {
             Kind::Empty => {}
-            Kind::Mesh { primitive, material } => {
-                let mut mesh = primitive.mesh();
+            Kind::Mesh { material, .. } => {
+                let Some(mut mesh) = object.mesh() else { continue };
                 for v in &mut mesh.vertices {
                     let [x, y, z] = v.position;
                     let p = point(x, y, z);

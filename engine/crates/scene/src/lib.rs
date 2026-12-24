@@ -6,11 +6,19 @@
 //!   light NAME R G B        (1x1 panel facing local -Z, sized by scale)
 //!   camera NAME FOV APERTURE FOCUS      (looks along local -Z)
 //!   empty NAME
+//! Editable shapes, which also take modifiers (applied in order):
+//!   mesh NAME MATERIAL cube HX HY HZ | obj PATH (relative to the scene file)
+//!   mirror x|y|z    array COUNT DX DY DZ    subdivide LEVELS
 //! The lines below change the last object:
 //!   parent NAME (defined earlier)   at X Y Z   rot X Y Z (degrees)   scale X Y Z
 //!   key SECONDS at|rot|scale X Y Z
 use engine_assets::mesh::{lathe, rounded_box, sphere, torus, MeshData};
 use engine_core::{Quat, Vec3};
+use engine_model::{Axis, Mesh, Modifier};
+use std::path::Path;
+
+/// Keeps a modifier stack from exhausting a phone's memory.
+const MAX_FACES: usize = 200_000;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shading {
@@ -33,15 +41,28 @@ pub enum Primitive {
     Torus { radius: f32, tube: f32 },
     /// (radius, height) pairs, bottom to top.
     Lathe { profile: Vec<(f32, f32)> },
+    Cube { half: Vec3 },
+    Obj { path: String, mesh: Mesh },
 }
 
 impl Primitive {
-    pub fn mesh(&self) -> MeshData {
+    /// The polygon mesh of an editable shape.
+    fn editable(&self) -> Option<Mesh> {
+        match self {
+            Self::Cube { half } => Some(Mesh::cube(*half)),
+            Self::Obj { mesh, .. } => Some(mesh.clone()),
+            _ => None,
+        }
+    }
+
+    fn mesh(&self) -> MeshData {
         match self {
             Self::Box { half, bevel } => rounded_box(*half, *bevel, 6),
             Self::Sphere { radius } => sphere(*radius, 32, 48),
             Self::Torus { radius, tube } => torus(*radius, *tube, 24, 64),
             Self::Lathe { profile } => lathe(profile, 64),
+            Self::Cube { half } => Mesh::cube(*half).to_mesh_data(false),
+            Self::Obj { mesh, .. } => mesh.to_mesh_data(false),
         }
     }
 }
@@ -79,9 +100,23 @@ pub struct Object {
     pub rotation: Vec3,
     pub scale: Vec3,
     pub keys: Vec<Key>,
+    /// Only on cube and obj shapes.
+    pub modifiers: Vec<Modifier>,
 }
 
 impl Object {
+    /// Triangles in local space, modifiers applied. `None` if not a mesh.
+    pub fn mesh(&self) -> Option<MeshData> {
+        let Kind::Mesh { primitive, .. } = &self.kind else { return None };
+        Some(match primitive.editable() {
+            Some(base) if !self.modifiers.is_empty() => {
+                let smooth = self.modifiers.iter().any(|m| matches!(m, Modifier::Subdivide { .. }));
+                base.with_modifiers(&self.modifiers).to_mesh_data(smooth)
+            }
+            _ => primitive.mesh(),
+        })
+    }
+
     /// A channel's value at `time`: linear between keys, held outside them.
     pub fn value(&self, channel: Channel, time: f32) -> Vec3 {
         let mut before: Option<Key> = None;
@@ -146,18 +181,24 @@ impl Scene {
         n
     }
 
+    /// Parse a scene that loads no files.
     pub fn parse(text: &str) -> Result<Self, String> {
+        Self::parse_in(text, None)
+    }
+
+    /// Parse a scene whose `obj` paths are relative to `folder`.
+    pub fn parse_in(text: &str, folder: Option<&Path>) -> Result<Self, String> {
         let mut scene = Self::default();
         for (number, line) in text.lines().enumerate() {
             let words: Vec<&str> = line.split('#').next().unwrap_or("").split_whitespace().collect();
             if !words.is_empty() {
-                scene.statement(&words).map_err(|e| format!("line {}: {e}", number + 1))?;
+                scene.statement(&words, folder).map_err(|e| format!("line {}: {e}", number + 1))?;
             }
         }
         Ok(scene)
     }
 
-    fn statement(&mut self, w: &[&str]) -> Result<(), String> {
+    fn statement(&mut self, w: &[&str], folder: Option<&Path>) -> Result<(), String> {
         let word = |i: usize| w.get(i).copied().ok_or_else(|| "missing value".to_string());
         let num = |i: usize| -> Result<f32, String> {
             let s = word(i)?;
@@ -195,6 +236,19 @@ impl Scene {
                         }
                         Primitive::Lathe { profile }
                     }
+                    "cube" => Primitive::Cube { half: vec(4)? },
+                    "obj" => {
+                        let path = word(4)?;
+                        let inside = Path::new(path)
+                            .components()
+                            .all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
+                        if !inside {
+                            return Err(format!("obj path {path} leaves the scene folder"));
+                        }
+                        let file = folder.ok_or("this scene cannot load files")?.join(path);
+                        let source = std::fs::read_to_string(&file).map_err(|e| format!("{path}: {e}"))?;
+                        Primitive::Obj { path: path.into(), mesh: Mesh::from_obj(&source)? }
+                    }
                     other => return Err(format!("unknown primitive {other}")),
                 };
                 self.object(word(1)?, Kind::Mesh { primitive, material });
@@ -229,6 +283,23 @@ impl Scene {
                     _ => o.scale = value,
                 }
             }
+            "mirror" => {
+                let axis = match word(1)? {
+                    "x" => Axis::X,
+                    "y" => Axis::Y,
+                    "z" => Axis::Z,
+                    other => return Err(format!("unknown axis {other}")),
+                };
+                self.modifier(Modifier::Mirror(axis))?;
+            }
+            "array" => {
+                let count = word(1)?.parse().map_err(|_| "bad count".to_string())?;
+                self.modifier(Modifier::Array { count, offset: vec(2)? })?;
+            }
+            "subdivide" => {
+                let levels = word(1)?.parse().map_err(|_| "bad level".to_string())?;
+                self.modifier(Modifier::Subdivide { levels })?;
+            }
             "key" => {
                 let channel = match word(2)? {
                     "at" => Channel::Position,
@@ -244,6 +315,28 @@ impl Scene {
         Ok(())
     }
 
+    /// Append a modifier to the last object, within the face limit.
+    fn modifier(&mut self, modifier: Modifier) -> Result<(), String> {
+        let o = self.objects.last_mut().ok_or("no object")?;
+        let Kind::Mesh { primitive, .. } = &o.kind else { return Err("modifiers need a mesh".into()) };
+        let base = primitive.editable().ok_or("modifiers need a cube or obj shape")?;
+        let mut faces = base.faces.iter().map(|f| f.len()).sum::<usize>();
+        for m in o.modifiers.iter().chain([&modifier]) {
+            // Upper estimates, counted in face corners.
+            let factor = match *m {
+                Modifier::Mirror(_) => 2,
+                Modifier::Array { count, .. } => (count as usize).max(1),
+                Modifier::Subdivide { levels } => 4usize.saturating_pow(levels),
+            };
+            faces = faces.saturating_mul(factor);
+        }
+        if faces > MAX_FACES {
+            return Err("modifier stack makes too many faces".into());
+        }
+        o.modifiers.push(modifier);
+        Ok(())
+    }
+
     fn object(&mut self, name: &str, kind: Kind) {
         self.objects.push(Object {
             name: name.into(),
@@ -253,6 +346,7 @@ impl Scene {
             rotation: Vec3::ZERO,
             scale: Vec3::new(1.0, 1.0, 1.0),
             keys: Vec::new(),
+            modifiers: Vec::new(),
         });
     }
 
@@ -282,6 +376,8 @@ impl Scene {
                         Primitive::Lathe { profile } => {
                             profile.iter().fold("lathe".to_string(), |s, (r, y)| format!("{s} {r} {y}"))
                         }
+                        Primitive::Cube { half } => format!("cube {}", v(*half)),
+                        Primitive::Obj { path, .. } => format!("obj {path}"),
                     };
                     format!("mesh {name} {} {shape}\n", self.materials[*material].name)
                 }
@@ -290,6 +386,15 @@ impl Scene {
                 out += &format!("parent {}\n", self.objects[p].name);
             }
             out += &format!("at {}\nrot {}\nscale {}\n", v(o.position), v(o.rotation), v(o.scale));
+            for m in &o.modifiers {
+                out += &match *m {
+                    Modifier::Mirror(Axis::X) => "mirror x\n".to_string(),
+                    Modifier::Mirror(Axis::Y) => "mirror y\n".to_string(),
+                    Modifier::Mirror(Axis::Z) => "mirror z\n".to_string(),
+                    Modifier::Array { count, offset } => format!("array {count} {}\n", v(offset)),
+                    Modifier::Subdivide { levels } => format!("subdivide {levels}\n"),
+                };
+            }
             for k in &o.keys {
                 let channel = match k.channel {
                     Channel::Position => "at",
@@ -320,6 +425,16 @@ mod tests {
     fn text_round_trips() {
         let s = Scene::parse(TEXT).unwrap();
         assert_eq!(Scene::parse(&s.to_text()).unwrap().to_text(), s.to_text());
+    }
+
+    #[test]
+    fn modifiers_apply_and_round_trip() {
+        let text = "material m diffuse 1 1 1\nmesh c m cube 1 1 1\nsubdivide 2\narray 3 3 0 0\n";
+        let s = Scene::parse(text).unwrap();
+        assert!(s.objects[0].mesh().unwrap().indices.len() > 36 * 3);
+        assert_eq!(Scene::parse(&s.to_text()).unwrap().to_text(), s.to_text());
+        assert!(Scene::parse("material m diffuse 1 1 1\nmesh c m cube 1 1 1\nsubdivide 30").is_err());
+        assert!(Scene::parse("material m diffuse 1 1 1\nmesh c m obj ../x.obj").is_err());
     }
 
     #[test]

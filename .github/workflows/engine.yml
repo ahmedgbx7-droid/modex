@@ -22,6 +22,7 @@ jobs:
       - name: Test render of the glass bottle
         run: cargo run --release -p engine-pathtrace --example pathtrace -- target/perfume-pt.png 540 675 128
       - run: cargo run --release -p engine-pathtrace --example pathtrace -- examples/scenes/studio.scene target/studio.png 540 405 96
+      - run: cargo run --release -p engine-pathtrace --example pathtrace -- examples/scenes/modifiers.scene target/modifiers.png 540 405 96
       - run: cargo run --release -p engine-model --example model_preview -- target/model.png 540 405 96
       - uses: actions/upload-artifact@v4
         with:
@@ -29,6 +30,7 @@ jobs:
           path: |
             engine/target/perfume-pt.png
             engine/target/studio.png
+            engine/target/modifiers.png
             engine/target/model.png
           if-no-files-found: error
       - name: Configure Android ARMv7 linker
