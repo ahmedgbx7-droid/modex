@@ -191,15 +191,16 @@ mod tests {
     #[test]
     fn walls_stop_the_player() {
         let mut w = world();
+        // Static planes go first: the solver handles plane-vs-dynamic pairs in
+        // that order, and static-static pairs are skipped by the broadphase.
+        w.add_body(RigidBody::plane(EntityId(10), Vec3::new(1.0, 0.0, 0.0), 2.0));
         w.add_body(RigidBody::plane(EntityId(9), Vec3::new(0.0, 1.0, 0.0), 0.0));
         w.add_body(player(0.0, 1.05));
-        let wall = RigidBody::plane(EntityId(10), Vec3::new(1.0, 0.0, 0.0), 2.0);
-        w.add_body(wall);
-        let mut cc = CharacterController::new(1);
+        let mut cc = CharacterController::new(2);
         for _ in 0..60 {
             cc.update(&mut w, Vec3::new(1.0, 0.0, 0.0), false, 1.0 / 60.0);
         }
-        assert!(w.bodies[1].transform.position.x < 2.6, "stopped at the wall, x={}", w.bodies[1].transform.position.x);
+        assert!(w.bodies[2].transform.position.x < 2.6, "stopped at the wall, x={}", w.bodies[2].transform.position.x);
     }
 
     #[test]
