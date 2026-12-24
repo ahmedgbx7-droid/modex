@@ -1,4 +1,5 @@
-//! `render_video <shop|cow> [out.mp4] [width] [height]`
+//! `render_video <store|shop|cow> [out.mp4] [width] [height]`
+//! `store` reads glTF models from `$ENGINE_MODELS` (default `models`).
 //! Renders offscreen on the GPU and pipes the frames straight into ffmpeg.
 use engine_app::{record, FfmpegCapture, Show, FPS};
 use engine_assets::scene::soft_sun;
@@ -8,7 +9,12 @@ use engine_render::{AmbientLight, DirectionalLight, GlesRenderer, Material, Mesh
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut args = std::env::args().skip(1);
     let name = args.next().unwrap_or_else(|| "shop".into());
-    let mut show = Show::by_name(&name).ok_or("unknown scene: use shop or cow")?;
+    let mut show = if name == "store" {
+        let models = std::env::var_os("ENGINE_MODELS").unwrap_or_else(|| "models".into());
+        Show::store(std::path::Path::new(&models))?
+    } else {
+        Show::by_name(&name).ok_or("unknown scene: use store, shop or cow")?
+    };
     let output = args.next().unwrap_or_else(|| format!("{name}.mp4"));
     let width: u32 = args.next().map_or(Ok(1280), |s| s.parse())?;
     let height: u32 = args.next().map_or(Ok(720), |s| s.parse())?;

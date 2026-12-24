@@ -2,6 +2,7 @@
 //! Renderer-independent: upload `meshes` and `materials` in order, then
 //! `SceneObject::mesh` / `material` index into them.
 
+use engine_assets::gltf;
 use engine_assets::mesh::{cuboid, gem, torus, MeshData};
 use engine_assets::scene::{Turntable, GOLD, SILVER};
 use engine_assets::texture::{self, TextureData};
@@ -10,6 +11,7 @@ use engine_physics::demo::{Arm, Cow, Shelf};
 use engine_physics::{PhysicsConfig, PhysicsWorld, RigidBody};
 use engine_render::{Camera, Renderer};
 use std::io;
+use std::path::Path;
 
 pub const FPS: u32 = 30;
 const STEPS_PER_FRAME: u32 = 2;
@@ -17,6 +19,7 @@ const STEPS_PER_FRAME: u32 = 2;
 const SWING_AT: u32 = 90;
 /// The ground has no drawable body, so its object uses an unused id.
 const GROUND: u32 = 1000;
+const COUNTER_TOP: f32 = 0.9;
 
 pub struct MaterialData {
     pub texture: TextureData,
@@ -98,6 +101,79 @@ impl Show {
         }
         let ring = show.mesh(torus(Shelf::RING_RADIUS, 0.022, 16, 48));
         show.object(&shelf.ring, ring, gold);
+        show
+    }
+
+    /// A shop with real glTF products, read from `models`
+    /// (see `crates/assets/fetch_models.sh`).
+    pub fn store(models: &Path) -> Result<Self, String> {
+        let mut show = Self::room();
+        // (file, height in metres, position)
+        let products: [(&str, f32, [f32; 3]); 7] = [
+            ("Lantern", 2.3, [-2.1, 0.0, -0.5]),
+            ("Corset", 0.55, [-0.72, COUNTER_TOP, 0.0]),
+            ("WaterBottle", 0.42, [-0.22, COUNTER_TOP, 0.12]),
+            ("Avocado", 0.2, [0.18, COUNTER_TOP, 0.2]),
+            ("BoomBox", 0.42, [0.72, COUNTER_TOP, 0.0]),
+            ("BoomBox", 0.34, [-0.8, 1.52, -1.55]),
+            ("WaterBottle", 0.34, [0.8, 1.52, -1.55]),
+        ];
+        // Each model is uploaded once, however often it stands in the shop.
+        let mut loaded: Vec<(&str, f32, Vec<(u32, u32)>)> = Vec::new();
+        for (number, (name, height, at)) in products.into_iter().enumerate() {
+            let (base, parts) = match loaded.iter().find(|(n, _, _)| *n == name) {
+                Some((_, base, parts)) => (*base, parts.clone()),
+                None => {
+                    let mut model = gltf::load(&models.join(format!("{name}.glb")))?;
+                    model.fit_height(height);
+                    let parts: Vec<(u32, u32)> = model
+                        .parts
+                        .into_iter()
+                        .map(|p| {
+                            let texture = p.texture.unwrap_or_else(|| texture::atlas([[255; 3]; 6]));
+                            (show.mesh(p.mesh), show.material(texture, p.albedo, p.metallic, p.roughness))
+                        })
+                        .collect();
+                    loaded.push((name, height, parts.clone()));
+                    (height, parts)
+                }
+            };
+            for (part, (mesh, material)) in parts.into_iter().enumerate() {
+                let id = GROUND + 100 + (number * 16 + part) as u32;
+                show.prop(id, mesh, material, Vec3::new(at[0], at[1], at[2]));
+                if let Some(object) = show.scene.objects.last_mut() {
+                    let k = height / base;
+                    object.transform.scale = Vec3::new(k, k, k);
+                }
+            }
+        }
+        Ok(show)
+    }
+
+    /// The empty shop: floor, walls, counter and a wall shelf.
+    fn room() -> Self {
+        let camera = Turntable { target: Vec3::new(0.0, 1.15, -0.3), distance: 3.0, height: 0.55, frames_per_turn: 900 };
+        let mut show = Self::empty(10, camera, 750);
+        let floor = show.material(texture::wood(512), [0.75, 0.7, 0.65, 1.0], 0.0, 0.45);
+        let wall = show.material(texture::atlas([[206, 196, 180]; 6]), [1.0; 4], 0.0, 0.95);
+        let wood = show.material(texture::wood(256), [0.55, 0.45, 0.4, 1.0], 0.0, 0.35);
+        let top = show.material(texture::metal(256), [0.85, 0.85, 0.87, 1.0], 0.1, 0.25);
+        let brass = show.material(texture::gold(128), GOLD.albedo, GOLD.metallic, GOLD.roughness);
+        show.ground(floor);
+        let boxes = [
+            ([3.4, 1.6, 0.08], [0.0, 1.6, -1.85], wall),
+            ([0.08, 1.6, 1.8], [-3.45, 1.6, -0.1], wall),
+            ([0.08, 1.6, 1.8], [3.45, 1.6, -0.1], wall),
+            ([1.1, 0.42, 0.38], [0.0, 0.42, 0.0], wood),
+            ([1.16, 0.03, 0.43], [0.0, COUNTER_TOP - 0.03, 0.0], top),
+            ([1.12, 0.012, 0.005], [0.0, 0.66, 0.385], brass),
+            ([1.3, 0.025, 0.2], [0.0, 1.495, -1.57], wood),
+            ([1.3, 0.025, 0.2], [0.0, 2.1, -1.57], wood),
+        ];
+        for (number, (half, at, material)) in boxes.into_iter().enumerate() {
+            let mesh = show.mesh(full_faces_flat(cuboid(Vec3::new(half[0], half[1], half[2])), material == wall));
+            show.prop(GROUND + 10 + number as u32, mesh, material, Vec3::new(at[0], at[1], at[2]));
+        }
         show
     }
 
@@ -201,6 +277,15 @@ fn full_faces(mut mesh: MeshData) -> MeshData {
     mesh
 }
 
+/// Textured boxes show the whole texture per face; flat ones keep the atlas.
+fn full_faces_flat(mesh: MeshData, flat: bool) -> MeshData {
+    if flat {
+        mesh
+    } else {
+        full_faces(mesh)
+    }
+}
+
 /// Simulate the whole show, handing every rendered RGB frame to `write`.
 /// Fails if the renderer cannot read pixels back.
 pub fn record<R: Renderer>(
@@ -249,6 +334,16 @@ mod tests {
                 assert!(o.id.0 >= GROUND || show.physics.bodies.iter().any(|b| b.entity == o.id));
             }
         }
+    }
+
+    #[test]
+    fn the_shop_room_is_complete_and_missing_models_are_reported() {
+        let show = Show::room();
+        for o in &show.scene.objects {
+            assert!((o.mesh as usize) < show.meshes.len() && (o.material as usize) < show.materials.len());
+        }
+        let error = Show::store(Path::new("no-such-folder")).err().unwrap();
+        assert!(error.contains("Lantern"), "{error}");
     }
 
     #[test]
