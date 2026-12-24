@@ -14,6 +14,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: armv7-linux-androideabi
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: ndk;26.3.11579264
       - run: |
           export CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang
           cargo build --release -p engine-render --example cube --target armv7-linux-androideabi
