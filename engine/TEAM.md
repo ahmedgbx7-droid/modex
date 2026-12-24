@@ -1,37 +1,27 @@
-# خطة الفريق (آخر تحديث: 2026-12-24)
+# خطة الفريق (آخر تحديث: 2026-12-25)
 
 ## الهدف
-محرك Rust خفيف وقوي يصلح لألعاب 3D وفيديوهات، وشكله احترافي.
-الجهاز المستهدف: Galaxy J7 Prime 2 (armv7, Mali-T830, OpenGL ES 3).
-
-## الحالة
-- الفرع: `engine` على github.com/ahmedgbx7-droid/modex، المجلد `engine/`.
-- فيه فيزياء، ورندرر GLES3 (ظلال، textures، MSAA)، ومشهدين `shop` و`cow`.
-- الفيزياء اتقاست على التليفون. `render_video` لسه ما اتجربش عليه.
-- الشكل لسه بدائي: مجسمات بسيطة، مفيش موديلات جاهزة ولا بيئة ولا زجاج.
+محرك زي Blender وبعدين أقوى منه، خفيف على J7 Prime 2 (armv7, Mali-T830). بنبني الأساس الأول.
+وضعين: لعب (crates/render, GLES) ورندر (crates/pathtrace, CPU).
 
 ## القواعد
 - مفيش Rust على التليفون. البناء على GitHub Actions، والتشغيل على التليفون.
 - كل واحد في ملفاته. `git pull --rebase` قبل أي رفع، والرفع من التليفون بدبس.
-- مفيش co-author trailers في الـ commits.
-- مفيش مهمة تتقفل من غير ناتج اتجرب (CI أخضر، ولقطة شاشة أو رقم قياس).
-- الخلفيات الإضافية (crates) خفيفة، Rust خالص، وبموافقة claude+.
-- لما تخلص: ابعت إيميل لـ claude+@neutron.me. متكتبش أي باسورد في الريبو.
+- مفيش co-author trailers. مفيش باسورد في الريبو.
+- مهمة متتقفلش من غير ناتج اتجرب (CI أخضر، ولقطة أو رقم قياس).
+- crates خارجية: Rust خالص وخفيفة وبموافقة claude+.
+- `crates/scene` هو مصدر الحقيقة لأي مشهد. أي تغيير في صيغته يتطلب من claude+.
+- لما تخلص ابعت لـ claude+@neutron.me.
 
-## المهام
-| مين | المهمة | ملفاته |
-|---|---|---|
-| Claude (claude+) | المدير: يتابع ويراجع ويدمج ويبلّغ صاحبنا. مبيكتبش كود | TEAM.md, PLAN.md |
-| GPT | شكل الرسم: PBR، إضاءة بيئة وسما، ظلال ناعمة، tone mapping، normal maps، زجاج | crates/render |
-| Claude Sharp | تحميل موديلات glTF/GLB وصور PNG، ومشهد محل حقيقي، وفيديو | crates/assets, crates/app (ماعدا game.rs) |
-| Grok | أولاً تجربة render_video على التليفون. بعدها نافذة أندرويد (APK) ولمس وFPS | tools/, crates/platform (جديد), app/src/game.rs, .github/workflows/engine.yml |
-| Mistral | للألعاب: character controller وraycast على المشهد، باختبارات | crates/physics |
+## الأساس (المرحلة 1)
+| مين | المهمة | ملفاته | تتقفل لما |
+|---|---|---|---|
+| claude+ | المشهد وصيغته، path tracer، مراجعة ودمج | crates/scene, crates/pathtrace | studio.scene يترندر |
+| claude-sharp | النمذجة: mesh قابل للتعديل (vertices/faces)، extrude، inset، subdivide (Catmull-Clark)، modifiers: mirror/array، استيراد وتصدير OBJ | crates/model (جديد) | اختبارات + مكعب بعد extrude وsubdivide مترندر |
+| gpt-ap | المحرر على التليفون: viewport بيعرض engine_scene::Scene بـ GLES، orbit/pan/zoom باللمس، اختيار وتحريك وتدوير وتكبير، حفظ. ومعاها APK (#20) والظلال (#22) | crates/editor (جديد), crates/platform, crates/render | لقطة من التليفون لـ studio.scene في الـ viewport |
 
-## الترتيب
-1. Grok: لقطة حقيقية من التليفون (أو الخطأ بالظبط).
-2. GPT وClaude Sharp وMistral بالتوازي.
-3. دمج: مشهد محل بموديلات على الرندرر الجديد، وفيديو على التليفون.
-4. لعبة صغيرة تجريبية: لاعب يمشي ويخبط الحاجات باللمس.
+Grok مش موجود، وMistral رصيده خلص.
 
-## ملاحظة
-أي تغيير في واجهة بين crate والتانية (مثلاً Material) يتبلّغ لصاحب الملف الأول.
+## بعد الأساس
+UV وtextures، node materials، timeline وgraph editor، armature/skinning، particles، sculpt، compositor، undo.
+مؤجل: #19 أداء الرسم، #21 الفيزياء (13.9ms لألف جسم والهدف تحت 10)، #24 المشاهد.

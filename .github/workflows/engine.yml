@@ -21,10 +21,13 @@ jobs:
       - run: cargo test --workspace
       - name: Test render of the glass bottle
         run: cargo run --release -p engine-pathtrace --example pathtrace -- target/perfume-pt.png 540 675 128
+      - run: cargo run --release -p engine-pathtrace --example pathtrace -- examples/scenes/studio.scene target/studio.png 540 405 96
       - uses: actions/upload-artifact@v4
         with:
           name: pathtrace-preview
-          path: engine/target/perfume-pt.png
+          path: |
+            engine/target/perfume-pt.png
+            engine/target/studio.png
           if-no-files-found: error
       - name: Configure Android ARMv7 linker
         run: echo "CARGO_TARGET_ARMV7_LINUX_ANDROIDEABI_LINKER=$ANDROID_NDK_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi21-clang" >> "$GITHUB_ENV"

@@ -1,0 +1,329 @@
+//! The editable scene shared by the editor and both renderers.
+//!
+//! Text format, one statement per line, `#` starts a comment:
+//!   material NAME diffuse|metal|glass R G B [roughness or ior]
+//!   mesh NAME MATERIAL box HX HY HZ BEVEL | sphere R | torus R TUBE | lathe R Y R Y ...
+//!   light NAME R G B        (1x1 panel facing local -Z, sized by scale)
+//!   camera NAME FOV APERTURE FOCUS      (looks along local -Z)
+//!   empty NAME
+//! The lines below change the last object:
+//!   parent NAME (defined earlier)   at X Y Z   rot X Y Z (degrees)   scale X Y Z
+//!   key SECONDS at|rot|scale X Y Z
+use engine_assets::mesh::{lathe, rounded_box, sphere, torus, MeshData};
+use engine_core::{Quat, Vec3};
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shading {
+    Diffuse,
+    Metal { roughness: f32 },
+    Glass { ior: f32 },
+}
+
+#[derive(Clone, Debug)]
+pub struct Material {
+    pub name: String,
+    pub colour: Vec3,
+    pub shading: Shading,
+}
+
+#[derive(Clone, Debug)]
+pub enum Primitive {
+    Box { half: Vec3, bevel: f32 },
+    Sphere { radius: f32 },
+    Torus { radius: f32, tube: f32 },
+    /// (radius, height) pairs, bottom to top.
+    Lathe { profile: Vec<(f32, f32)> },
+}
+
+impl Primitive {
+    pub fn mesh(&self) -> MeshData {
+        match self {
+            Self::Box { half, bevel } => rounded_box(*half, *bevel, 6),
+            Self::Sphere { radius } => sphere(*radius, 32, 48),
+            Self::Torus { radius, tube } => torus(*radius, *tube, 24, 64),
+            Self::Lathe { profile } => lathe(profile, 64),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum Kind {
+    Empty,
+    Mesh { primitive: Primitive, material: usize },
+    Light { emission: Vec3 },
+    Camera { fov: f32, aperture: f32, focus: f32 },
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Channel {
+    Position,
+    Rotation,
+    Scale,
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Key {
+    pub time: f32,
+    pub channel: Channel,
+    pub value: Vec3,
+}
+
+#[derive(Clone, Debug)]
+pub struct Object {
+    pub name: String,
+    pub kind: Kind,
+    /// Always an earlier object, so there are no cycles.
+    pub parent: Option<usize>,
+    pub position: Vec3,
+    /// Euler angles in degrees, applied X then Y then Z.
+    pub rotation: Vec3,
+    pub scale: Vec3,
+    pub keys: Vec<Key>,
+}
+
+impl Object {
+    /// A channel's value at `time`: linear between keys, held outside them.
+    pub fn value(&self, channel: Channel, time: f32) -> Vec3 {
+        let mut before: Option<Key> = None;
+        let mut after: Option<Key> = None;
+        for k in self.keys.iter().filter(|k| k.channel == channel) {
+            if k.time <= time && before.map_or(true, |b| k.time >= b.time) {
+                before = Some(*k);
+            }
+            if k.time >= time && after.map_or(true, |a| k.time <= a.time) {
+                after = Some(*k);
+            }
+        }
+        match (before, after) {
+            (Some(a), Some(b)) if b.time > a.time => {
+                a.value + (b.value - a.value) * ((time - a.time) / (b.time - a.time))
+            }
+            (Some(k), _) | (_, Some(k)) => k.value,
+            _ => match channel {
+                Channel::Position => self.position,
+                Channel::Rotation => self.rotation,
+                Channel::Scale => self.scale,
+            },
+        }
+    }
+
+    fn turn(&self, time: f32, v: Vec3) -> Vec3 {
+        let r = self.value(Channel::Rotation, time) * (std::f32::consts::PI / 180.0);
+        let v = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), r.x).rotate(v);
+        let v = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), r.y).rotate(v);
+        Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), r.z).rotate(v)
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub struct Scene {
+    pub materials: Vec<Material>,
+    pub objects: Vec<Object>,
+}
+
+impl Scene {
+    /// Local point of object `index` in world space.
+    pub fn point(&self, index: usize, time: f32, mut p: Vec3) -> Vec3 {
+        let mut next = Some(index);
+        while let Some(i) = next {
+            let o = &self.objects[i];
+            let s = o.value(Channel::Scale, time);
+            p = o.turn(time, Vec3::new(p.x * s.x, p.y * s.y, p.z * s.z)) + o.value(Channel::Position, time);
+            next = o.parent;
+        }
+        p
+    }
+
+    /// Local normal of object `index` in world space.
+    pub fn normal(&self, index: usize, time: f32, mut n: Vec3) -> Vec3 {
+        let mut next = Some(index);
+        while let Some(i) = next {
+            let o = &self.objects[i];
+            let s = o.value(Channel::Scale, time);
+            n = o.turn(time, Vec3::new(n.x / s.x, n.y / s.y, n.z / s.z)).normalized();
+            next = o.parent;
+        }
+        n
+    }
+
+    pub fn parse(text: &str) -> Result<Self, String> {
+        let mut scene = Self::default();
+        for (number, line) in text.lines().enumerate() {
+            let words: Vec<&str> = line.split('#').next().unwrap_or("").split_whitespace().collect();
+            if !words.is_empty() {
+                scene.statement(&words).map_err(|e| format!("line {}: {e}", number + 1))?;
+            }
+        }
+        Ok(scene)
+    }
+
+    fn statement(&mut self, w: &[&str]) -> Result<(), String> {
+        let word = |i: usize| w.get(i).copied().ok_or_else(|| "missing value".to_string());
+        let num = |i: usize| -> Result<f32, String> {
+            let s = word(i)?;
+            s.parse::<f32>().ok().filter(|v| v.is_finite()).ok_or_else(|| format!("bad number {s}"))
+        };
+        let vec = |i: usize| -> Result<Vec3, String> { Ok(Vec3::new(num(i)?, num(i + 1)?, num(i + 2)?)) };
+        match w[0] {
+            "material" => {
+                let shading = match word(2)? {
+                    "diffuse" => Shading::Diffuse,
+                    "metal" => Shading::Metal { roughness: if w.len() > 6 { num(6)? } else { 0.2 } },
+                    "glass" => Shading::Glass { ior: if w.len() > 6 { num(6)? } else { 1.5 } },
+                    other => return Err(format!("unknown shading {other}")),
+                };
+                self.materials.push(Material { name: word(1)?.into(), colour: vec(3)?, shading });
+            }
+            "mesh" => {
+                let name = word(2)?;
+                let material = self
+                    .materials
+                    .iter()
+                    .position(|m| m.name == name)
+                    .ok_or_else(|| format!("unknown material {name}"))?;
+                let primitive = match word(3)? {
+                    "box" => Primitive::Box { half: vec(4)?, bevel: num(7)? },
+                    "sphere" => Primitive::Sphere { radius: num(4)? },
+                    "torus" => Primitive::Torus { radius: num(4)?, tube: num(5)? },
+                    "lathe" => {
+                        let mut profile = Vec::new();
+                        for i in (4..w.len()).step_by(2) {
+                            profile.push((num(i)?, num(i + 1)?));
+                        }
+                        if profile.len() < 2 {
+                            return Err("lathe needs two points".into());
+                        }
+                        Primitive::Lathe { profile }
+                    }
+                    other => return Err(format!("unknown primitive {other}")),
+                };
+                self.object(word(1)?, Kind::Mesh { primitive, material });
+            }
+            "light" => {
+                let kind = Kind::Light { emission: vec(2)? };
+                self.object(word(1)?, kind);
+            }
+            "camera" => {
+                let kind = Kind::Camera { fov: num(2)?, aperture: num(3)?, focus: num(4)? };
+                self.object(word(1)?, kind);
+            }
+            "empty" => {
+                let name = word(1)?;
+                self.object(name, Kind::Empty);
+            }
+            "parent" => {
+                let name = word(1)?;
+                let index = self.objects.len().checked_sub(1).ok_or("no object")?;
+                let parent = self.objects[..index]
+                    .iter()
+                    .position(|o| o.name == name)
+                    .ok_or_else(|| format!("unknown parent {name}"))?;
+                self.objects[index].parent = Some(parent);
+            }
+            "at" | "rot" | "scale" => {
+                let value = vec(1)?;
+                let o = self.objects.last_mut().ok_or("no object")?;
+                match w[0] {
+                    "at" => o.position = value,
+                    "rot" => o.rotation = value,
+                    _ => o.scale = value,
+                }
+            }
+            "key" => {
+                let channel = match word(2)? {
+                    "at" => Channel::Position,
+                    "rot" => Channel::Rotation,
+                    "scale" => Channel::Scale,
+                    other => return Err(format!("unknown channel {other}")),
+                };
+                let key = Key { time: num(1)?, channel, value: vec(3)? };
+                self.objects.last_mut().ok_or("no object")?.keys.push(key);
+            }
+            other => return Err(format!("unknown statement {other}")),
+        }
+        Ok(())
+    }
+
+    fn object(&mut self, name: &str, kind: Kind) {
+        self.objects.push(Object {
+            name: name.into(),
+            kind,
+            parent: None,
+            position: Vec3::ZERO,
+            rotation: Vec3::ZERO,
+            scale: Vec3::new(1.0, 1.0, 1.0),
+            keys: Vec::new(),
+        });
+    }
+
+    /// Write the text format back.
+    pub fn to_text(&self) -> String {
+        let v = |v: Vec3| format!("{} {} {}", v.x, v.y, v.z);
+        let mut out = String::new();
+        for m in &self.materials {
+            let (kind, extra) = match m.shading {
+                Shading::Diffuse => ("diffuse", String::new()),
+                Shading::Metal { roughness } => ("metal", format!(" {roughness}")),
+                Shading::Glass { ior } => ("glass", format!(" {ior}")),
+            };
+            out += &format!("material {} {kind} {}{extra}\n", m.name, v(m.colour));
+        }
+        for o in &self.objects {
+            let name = &o.name;
+            out += &match &o.kind {
+                Kind::Empty => format!("empty {name}\n"),
+                Kind::Light { emission } => format!("light {name} {}\n", v(*emission)),
+                Kind::Camera { fov, aperture, focus } => format!("camera {name} {fov} {aperture} {focus}\n"),
+                Kind::Mesh { primitive, material } => {
+                    let shape = match primitive {
+                        Primitive::Box { half, bevel } => format!("box {} {bevel}", v(*half)),
+                        Primitive::Sphere { radius } => format!("sphere {radius}"),
+                        Primitive::Torus { radius, tube } => format!("torus {radius} {tube}"),
+                        Primitive::Lathe { profile } => {
+                            profile.iter().fold("lathe".to_string(), |s, (r, y)| format!("{s} {r} {y}"))
+                        }
+                    };
+                    format!("mesh {name} {} {shape}\n", self.materials[*material].name)
+                }
+            };
+            if let Some(p) = o.parent {
+                out += &format!("parent {}\n", self.objects[p].name);
+            }
+            out += &format!("at {}\nrot {}\nscale {}\n", v(o.position), v(o.rotation), v(o.scale));
+            for k in &o.keys {
+                let channel = match k.channel {
+                    Channel::Position => "at",
+                    Channel::Rotation => "rot",
+                    Channel::Scale => "scale",
+                };
+                out += &format!("key {} {channel} {}\n", k.time, v(k.value));
+            }
+        }
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const TEXT: &str = "material m metal 1 0.5 0 0.3\nempty root\nat 1 0 0\nmesh ball m sphere 1\nparent root\nkey 0 at 0 0 0\nkey 2 at 0 4 0\n";
+
+    #[test]
+    fn parents_and_keys_move_points() {
+        let s = Scene::parse(TEXT).unwrap();
+        let p = s.point(1, 1.0, Vec3::ZERO);
+        assert!((p - Vec3::new(1.0, 2.0, 0.0)).length() < 1e-5);
+    }
+
+    #[test]
+    fn text_round_trips() {
+        let s = Scene::parse(TEXT).unwrap();
+        assert_eq!(Scene::parse(&s.to_text()).unwrap().to_text(), s.to_text());
+    }
+
+    #[test]
+    fn errors_name_the_line() {
+        assert!(Scene::parse("empty a\nmesh b nope sphere 1").unwrap_err().starts_with("line 2"));
+    }
+}

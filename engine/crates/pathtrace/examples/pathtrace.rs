@@ -1,5 +1,6 @@
 //! Glass perfume bottle test render.
 //! Usage: pathtrace [out.png] [width] [height] [samples]
+//!        pathtrace file.scene out.png [width] [height] [samples] [seconds]
 use engine_assets::mesh::{lathe, rounded_box, MeshData};
 use engine_assets::texture;
 use engine_core::Vec3;
@@ -15,8 +16,27 @@ fn v(x: f32, y: f32, z: f32) -> Vec3 {
     Vec3::new(x, y, z)
 }
 
+fn render_file(args: &[String]) -> Result<(), String> {
+    let path = &args[1];
+    let text = std::fs::read_to_string(path).map_err(|e| format!("{path}: {e}"))?;
+    let out = args.get(2).map_or("render.png", String::as_str);
+    let number = |i: usize, default: u32| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(default).max(1);
+    let (width, height, samples) = (number(3, 540), number(4, 405), number(5, 64));
+    let time = args.get(6).and_then(|a| a.parse().ok()).unwrap_or(0.0);
+    let (scene, camera) = engine_pathtrace::from_scene(&engine_scene::Scene::parse(&text)?, time)?;
+    let rgb = scene.render(&camera, width, height, samples);
+    std::fs::write(out, png::encode(width, height, &rgb)).map_err(|e| format!("{out}: {e}"))
+}
+
 fn main() {
     let args: Vec<String> = std::env::args().collect();
+    if args.get(1).is_some_and(|a| a.ends_with(".scene")) {
+        if let Err(error) = render_file(&args) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
+        return;
+    }
     let number = |i: usize, default: u32| args.get(i).and_then(|a| a.parse().ok()).unwrap_or(default);
     let out = args.get(1).cloned().unwrap_or_else(|| "perfume.png".into());
     let (width, height, samples) = (number(2, 540).max(1), number(3, 675).max(1), number(4, 64).max(1));

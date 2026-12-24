@@ -1,9 +1,11 @@
 //! Offline CPU path tracer: the engine's "render" mode.
 //! Diffuse, glossy metal and nested dielectrics (glass, liquid), area lights,
 //! thin-lens camera. No dependencies beyond the engine's mesh and texture types.
+mod bridge;
 mod bvh;
 pub mod png;
 
+pub use bridge::from_scene;
 use bvh::{Bvh, Tri};
 use engine_assets::mesh::MeshData;
 use engine_assets::texture::TextureData;
