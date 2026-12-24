@@ -193,7 +193,7 @@ mod tests {
         let mut w = world();
         // Static planes go first: the solver handles plane-vs-dynamic pairs in
         // that order, and static-static pairs are skipped by the broadphase.
-        w.add_body(RigidBody::plane(EntityId(10), Vec3::new(1.0, 0.0, 0.0), 2.0));
+        w.add_body(RigidBody::plane(EntityId(10), Vec3::new(-1.0, 0.0, 0.0), -2.0));
         w.add_body(RigidBody::plane(EntityId(9), Vec3::new(0.0, 1.0, 0.0), 0.0));
         w.add_body(player(0.0, 1.05));
         let mut cc = CharacterController::new(2);
