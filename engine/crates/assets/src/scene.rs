@@ -55,8 +55,8 @@ pub fn soft_sun() -> Sun {
     Sun {
         direction: Vec3::new(0.4, 0.8, 0.45).normalized(),
         colour: [1.0, 0.94, 0.84],
-        intensity: 2.2,
-        ambient: [0.26, 0.29, 0.36],
+        intensity: 3.2,
+        ambient: [0.42, 0.4, 0.38],
     }
 }
 

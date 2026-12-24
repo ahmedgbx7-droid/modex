@@ -12,3 +12,9 @@ engine-core = { path = "crates/core" }
 engine-physics = { path = "crates/physics" }
 engine-render = { path = "crates/render" }
 engine-assets = { path = "crates/assets" }
+
+[profile.release]
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

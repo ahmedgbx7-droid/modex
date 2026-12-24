@@ -23,6 +23,7 @@ const COUNTER_TOP: f32 = 0.9;
 
 pub struct MaterialData {
     pub texture: TextureData,
+    pub normal_map: Option<TextureData>,
     pub albedo: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
@@ -131,7 +132,9 @@ impl Show {
                         .into_iter()
                         .map(|p| {
                             let texture = p.texture.unwrap_or_else(|| texture::atlas([[255; 3]; 6]));
-                            (show.mesh(p.mesh), show.material(texture, p.albedo, p.metallic, p.roughness))
+                            let material = show.material(texture, p.albedo, p.metallic, p.roughness);
+                            show.materials[material as usize].normal_map = p.normal_map;
+                            (show.mesh(p.mesh), material)
                         })
                         .collect();
                     loaded.push((name, height, parts.clone()));
@@ -160,6 +163,12 @@ impl Show {
         let top = show.material(texture::metal(256), [0.85, 0.85, 0.87, 1.0], 0.1, 0.25);
         let brass = show.material(texture::gold(128), GOLD.albedo, GOLD.metallic, GOLD.roughness);
         show.ground(floor);
+        // Repeat the planks instead of stretching one tile over 24 m.
+        if let Some(mesh) = show.meshes.last_mut() {
+            for v in &mut mesh.vertices {
+                v.uv = [v.position[0] * 0.5, v.position[2] * 0.5];
+            }
+        }
         let boxes = [
             ([3.4, 1.6, 0.08], [0.0, 1.6, -1.85], wall),
             ([0.08, 1.6, 1.8], [-3.45, 1.6, -0.1], wall),
@@ -246,7 +255,7 @@ impl Show {
     }
 
     fn material(&mut self, texture: TextureData, albedo: [f32; 4], metallic: f32, roughness: f32) -> u32 {
-        self.materials.push(MaterialData { texture, albedo, metallic, roughness });
+        self.materials.push(MaterialData { texture, normal_map: None, albedo, metallic, roughness });
         self.materials.len() as u32 - 1
     }
 

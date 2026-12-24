@@ -13,6 +13,7 @@ const MAX_TEXTURE: u32 = 512;
 pub struct Part {
     pub mesh: MeshData,
     pub texture: Option<TextureData>,
+    pub normal_map: Option<TextureData>,
     /// Linear colour, as in the file.
     pub albedo: [f32; 4],
     pub metallic: f32,
@@ -235,7 +236,18 @@ impl Document<'_> {
         let mut metallic = factor(pbr.get("metallicFactor"));
         let mut roughness = factor(pbr.get("roughnessFactor"));
         // The renderer has no metal/rough map yet: use the map's average.
+        let mut texture = self.texture(pbr.get("baseColorTexture"))?;
         if let Some(map) = self.texture(pbr.get("metallicRoughnessTexture"))? {
+            // Occlusion packed in the red channel is baked into the colour: free at run time.
+            if material.get("occlusionTexture").get("index") == pbr.get("metallicRoughnessTexture").get("index") {
+                if let Some(base) = texture.as_mut().filter(|b| (b.width, b.height) == (map.width, map.height)) {
+                    for (p, o) in base.rgba.chunks_mut(4).zip(map.rgba.chunks(4)) {
+                        for c in &mut p[..3] {
+                            *c = (*c as u32 * (128 + o[0] as u32 / 2) / 255) as u8;
+                        }
+                    }
+                }
+            }
             let pixels = (map.width * map.height) as f32 * 255.0;
             let average = |c: usize| map.rgba.chunks(4).map(|p| p[c] as f32).sum::<f32>() / pixels;
             roughness *= average(1);
@@ -243,7 +255,8 @@ impl Document<'_> {
         }
         Ok(Part {
             mesh: MeshData { vertices, indices },
-            texture: self.texture(pbr.get("baseColorTexture"))?,
+            texture,
+            normal_map: self.texture(material.get("normalTexture"))?,
             albedo,
             metallic,
             roughness,

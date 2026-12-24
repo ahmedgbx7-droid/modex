@@ -4,9 +4,9 @@ use std::process::{Child, ChildStdin, Command, Stdio};
 #[derive(Clone,Debug,PartialEq,Eq)]
 pub struct FfmpegCapture { pub width:u32,pub height:u32,pub fps:u32,pub output:String }
 impl FfmpegCapture {
- pub fn command(&self)->String { format!("ffmpeg -f rawvideo -pixel_format rgb24 -video_size {}x{} -framerate {} -i - -c:v libx264 -crf 18 -preset slow -pix_fmt yuv420p -movflags +faststart -y {}",self.width,self.height,self.fps,self.output) }
+ pub fn command(&self)->String { format!("ffmpeg -f rawvideo -pixel_format rgb24 -video_size {}x{} -framerate {} -i - -c:v libx264 -crf 18 -preset veryfast -pix_fmt yuv420p -movflags +faststart -y {}",self.width,self.height,self.fps,self.output) }
  pub fn start(&self)->io::Result<FfmpegPipe> {
-  let mut child=Command::new("ffmpeg").args(["-f","rawvideo","-pixel_format","rgb24","-video_size",&format!("{}x{}",self.width,self.height),"-framerate",&self.fps.to_string(),"-i","-","-c:v","libx264","-crf","18","-preset","slow","-pix_fmt","yuv420p","-movflags","+faststart","-y",&self.output]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn()?;
+  let mut child=Command::new("ffmpeg").args(["-f","rawvideo","-pixel_format","rgb24","-video_size",&format!("{}x{}",self.width,self.height),"-framerate",&self.fps.to_string(),"-i","-","-c:v","libx264","-crf","18","-preset","veryfast","-pix_fmt","yuv420p","-movflags","+faststart","-y",&self.output]).stdin(Stdio::piped()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn()?;
   let stdin=child.stdin.take().ok_or_else(||io::Error::new(io::ErrorKind::BrokenPipe,"ffmpeg stdin unavailable"))?; Ok(FfmpegPipe{child,stdin,width:self.width,height:self.height})
  }
 }
