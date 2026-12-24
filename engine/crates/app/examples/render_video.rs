@@ -1,4 +1,4 @@
-//! `render_video <store|shop|cow> [out.mp4] [width] [height]`
+//! `render_video <perfume|store|shop|cow> [out.mp4] [width] [height]`
 //! `store` reads glTF models from `$ENGINE_MODELS` (default `models`).
 //! Renders offscreen on the GPU and pipes the frames straight into ffmpeg.
 use engine_app::{record, FfmpegCapture, Show, FPS};

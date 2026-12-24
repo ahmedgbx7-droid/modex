@@ -2,6 +2,8 @@
 //! Renderer-independent: upload `meshes` and `materials` in order, then
 //! `SceneObject::mesh` / `material` index into them.
 
+#[path = "perfume.rs"]
+mod perfume;
 use engine_assets::gltf;
 use engine_assets::mesh::{cuboid, gem, torus, MeshData};
 use engine_assets::scene::{Turntable, GOLD, SILVER};
@@ -45,6 +47,7 @@ pub struct Show {
 impl Show {
     pub fn by_name(name: &str) -> Option<Self> {
         match name {
+            "perfume" => Some(Self::perfume()),
             "shop" => Some(Self::shop()),
             "cow" => Some(Self::cow()),
             _ => None,
@@ -67,6 +70,14 @@ impl Show {
             step: 0,
         }
     }
+
+    pub fn perfume() -> Self {
+        let camera = Turntable { target: Vec3::new(0.0, 1.35, 0.0), distance: 4.2, height: 1.5, frames_per_turn: 300 };
+        let mut show = Self::empty(10, camera, 0);
+        perfume::build(&mut show);
+        show
+    }
+
 
     /// Jewels stacked on a wooden shelf and a gold ring dropping onto it.
     pub fn shop() -> Self {
@@ -336,7 +347,7 @@ mod tests {
 
     #[test]
     fn every_object_has_its_mesh_and_material() {
-        for name in ["shop", "cow"] {
+        for name in ["shop", "cow", "perfume"] {
             let show = Show::by_name(name).unwrap();
             for o in &show.scene.objects {
                 assert!((o.mesh as usize) < show.meshes.len() && (o.material as usize) < show.materials.len());
@@ -365,7 +376,7 @@ mod tests {
 
     #[test]
     fn shows_are_repeatable() {
-        for name in ["shop", "cow"] {
+        for name in ["shop", "cow", "perfume"] {
             let a = run(Show::by_name(name).unwrap());
             let b = run(Show::by_name(name).unwrap());
             assert_eq!(a.scene, b.scene);
