@@ -50,6 +50,94 @@ pub fn cuboid(half: Vec3) -> MeshData {
     m
 }
 
+/// Box with rounded edges and corners; every face shows the whole texture.
+pub fn rounded_box(half: Vec3, radius: f32, segments: u32) -> MeshData {
+    let radius = radius.min(half.x.min(half.y).min(half.z) * 0.999).max(1e-4);
+    let segments = segments.max(1);
+    let inner = Vec3::new(half.x - radius, half.y - radius, half.z - radius);
+    // Coordinates along one axis in -1..=1, evenly spaced in angle over the bevels.
+    let line = |h: f32| -> Vec<f32> {
+        let low: Vec<f32> = (0..=segments)
+            .map(|k| {
+                let a = (segments - k) as f32 / segments as f32 * PI * 0.25;
+                -(h - radius) - radius * a.tan()
+            })
+            .collect();
+        let high: Vec<f32> = low.iter().rev().map(|c| -c).collect();
+        low.into_iter().chain(high).map(|c| c / h).collect()
+    };
+    let v = Vec3::new;
+    let (x, y, z) = (v(1.0, 0.0, 0.0), v(0.0, 1.0, 0.0), v(0.0, 0.0, 1.0));
+    let faces = [
+        (x, z * -1.0, y),
+        (x * -1.0, z, y),
+        (y, x, z * -1.0),
+        (y * -1.0, x, z),
+        (z, x, y),
+        (z * -1.0, x * -1.0, y),
+    ];
+    let extent = |axis: Vec3| (axis.x * half.x).abs() + (axis.y * half.y).abs() + (axis.z * half.z).abs();
+    let mut m = MeshData::default();
+    for (n, a, b) in faces {
+        let (across, up) = (line(extent(a)), line(extent(b)));
+        let mut face = MeshData::default();
+        for &t in &up {
+            for &s in &across {
+                let p = n + a * s + b * t;
+                let p = v(p.x * half.x, p.y * half.y, p.z * half.z);
+                let core = v(
+                    p.x.clamp(-inner.x, inner.x),
+                    p.y.clamp(-inner.y, inner.y),
+                    p.z.clamp(-inner.z, inner.z),
+                );
+                let normal = (p - core).normalized();
+                face.push(core + normal * radius, normal, [(s + 1.0) * 0.5, (1.0 - t) * 0.5]);
+            }
+        }
+        grid(&mut face, up.len() as u32 - 1, across.len() as u32 - 1, true);
+        let first = m.vertices.len() as u32;
+        m.vertices.extend(face.vertices);
+        m.indices.extend(face.indices.iter().map(|i| first + i));
+    }
+    m
+}
+
+/// Surface of revolution around Y from `(radius, height)` points.
+/// Bottom-to-top profiles face outward, top-to-bottom ones face inward.
+/// Repeat a point to get a hard edge there.
+pub fn lathe(profile: &[(f32, f32)], slices: u32) -> MeshData {
+    let slices = slices.max(3);
+    let mut m = MeshData::default();
+    if profile.len() < 2 {
+        return m;
+    }
+    let normal = |i: usize, j: usize| {
+        let (dr, dy) = (profile[j].0 - profile[i].0, profile[j].1 - profile[i].1);
+        let length = (dr * dr + dy * dy).sqrt();
+        if length > 1e-6 {
+            (dy / length, -dr / length)
+        } else {
+            (0.0, 0.0)
+        }
+    };
+    let last = profile.len() - 1;
+    for (i, &(r, y)) in profile.iter().enumerate() {
+        let before = if i > 0 { normal(i - 1, i) } else { (0.0, 0.0) };
+        let after = if i < last { normal(i, i + 1) } else { (0.0, 0.0) };
+        let (nr, ny) = (before.0 + after.0, before.1 + after.1);
+        let length = (nr * nr + ny * ny).sqrt().max(1e-6);
+        let (nr, ny) = (nr / length, ny / length);
+        for j in 0..=slices {
+            let u = j as f32 / slices as f32;
+            let (s, c) = (u * TAU).sin_cos();
+            let v = 0.01 + 0.98 * i as f32 / last as f32;
+            m.push(Vec3::new(c * r, y, s * r), Vec3::new(c * nr, ny, s * nr), [u, v]);
+        }
+    }
+    grid(&mut m, last as u32, slices, false);
+    m
+}
+
 /// Join a `(rows + 1) x (columns + 1)` vertex grid into quads.
 fn grid(m: &mut MeshData, rows: u32, columns: u32, flip: bool) {
     for i in 0..rows {
@@ -161,5 +249,7 @@ mod tests {
         check(sphere(1.0, 12, 16));
         check(torus(1.0, 0.25, 10, 20));
         check(gem(0.3));
+        check(rounded_box(Vec3::new(0.4, 0.3, 0.2), 0.08, 4));
+        check(lathe(&[(0.0, 0.0), (1.0, 0.0), (1.0, 0.0), (1.0, 1.0), (1.0, 1.0), (0.0, 1.0)], 16));
     }
 }

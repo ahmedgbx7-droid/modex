@@ -64,11 +64,39 @@ pub fn dirt(size: u32) -> TextureData {
 }
 
 pub fn wood(size: u32) -> TextureData {
+    paint(size, |u, v| grain(u, v, 5))
+}
+
+/// Floor boards: four planks across U with their own tone and thin seams.
+pub fn planks(size: u32) -> TextureData {
     paint(size, |u, v| {
-        let rings = (u * 9.0 + noise(u, v, 4, 2, 5) * 2.0).fract();
-        let grain = noise(u, v, 64, 8, 6);
-        mix([110, 70, 38], [176, 124, 72], rings * 0.7 + grain * 0.3)
+        let plank = (u * 4.0) as u32 % 4;
+        let base = grain(u, (v + hash(plank, 0, 20)).fract(), 21 + plank);
+        let tone = 0.82 + 0.3 * hash(plank, 1, 22);
+        let edge = (u * 4.0).fract().min(1.0 - (u * 4.0).fract());
+        let seam = if edge < 0.012 { 0.45 } else { 1.0 };
+        base.map(|c| (c as f32 * tone * seam).min(255.0) as u8)
     })
+}
+
+/// Soft growth lines running along V, without hard edges.
+fn grain(u: f32, v: f32, seed: u32) -> Rgb {
+    let warp = noise(u, v, 3, 3, seed) * 1.6 + noise(u, v, 8, 2, seed + 1) * 0.5;
+    let line = 0.5 + 0.5 * ((u * 14.0 + warp) * std::f32::consts::TAU).sin();
+    let fibre = noise(u, v, 96, 6, seed + 2);
+    let patch = noise(u, v, 4, 3, seed + 3);
+    mix([104, 63, 34], [172, 118, 70], line * line * 0.3 + fibre * 0.3 + patch * 0.4)
+}
+
+/// Vertical blend from `bottom` (V = 0) to `top` (V = 1), for backdrops.
+pub fn gradient(bottom: Rgb, top: Rgb) -> TextureData {
+    let rgba = (0..64u32)
+        .flat_map(|y| {
+            let [r, g, b] = mix(bottom, top, y as f32 / 63.0);
+            [r, g, b, 255, r, g, b, 255]
+        })
+        .collect();
+    TextureData { width: 2, height: 64, rgba }
 }
 
 /// Cream hide with dark patches.
@@ -97,7 +125,7 @@ mod tests {
 
     #[test]
     fn textures_are_full_size_and_repeatable() {
-        for f in [grass, dirt, wood, cow, metal, gold] {
+        for f in [grass, dirt, wood, planks, cow, metal, gold] {
             let t = f(64);
             assert_eq!(t.rgba.len(), 64 * 64 * 4);
             assert_eq!(t, f(64));

@@ -5,7 +5,7 @@
 #[path = "perfume.rs"]
 mod perfume;
 use engine_assets::gltf;
-use engine_assets::mesh::{cuboid, gem, torus, MeshData};
+use engine_assets::mesh::{cuboid, gem, lathe, rounded_box, torus, MeshData};
 use engine_assets::scene::{Turntable, GOLD, SILVER};
 use engine_assets::texture::{self, TextureData};
 use engine_core::{EntityId, Scene, SceneObject, Transform, Vec3};
@@ -22,6 +22,7 @@ const SWING_AT: u32 = 90;
 /// The ground has no drawable body, so its object uses an unused id.
 const GROUND: u32 = 1000;
 const COUNTER_TOP: f32 = 0.9;
+const BASE_HEIGHT: f32 = 0.024;
 
 pub struct MaterialData {
     pub texture: TextureData,
@@ -29,6 +30,8 @@ pub struct MaterialData {
     pub albedo: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
+    /// 0 is opaque, 1 is clear glass.
+    pub transmission: f32,
 }
 
 pub struct Show {
@@ -130,6 +133,7 @@ impl Show {
             ("BoomBox", 0.34, [-0.8, 1.52, -1.55]),
             ("WaterBottle", 0.34, [0.8, 1.52, -1.55]),
         ];
+        let slate = show.material(texture::atlas([[38, 34, 32]; 6]), [1.0; 4], 0.0, 0.3);
         // Each model is uploaded once, however often it stands in the shop.
         let mut loaded: Vec<(&str, f32, Vec<(u32, u32)>)> = Vec::new();
         for (number, (name, height, at)) in products.into_iter().enumerate() {
@@ -152,11 +156,22 @@ impl Show {
                     (height, parts)
                 }
             };
+            // Footprint of this copy, for a display base that grounds it.
+            let k = height / base;
+            let (mut wide, mut deep) = (0.0f32, 0.0f32);
+            for (mesh, _) in &parts {
+                for v in &show.meshes[*mesh as usize].vertices {
+                    wide = wide.max(v.position[0].abs() * k);
+                    deep = deep.max(v.position[2].abs() * k);
+                }
+            }
+            let half = Vec3::new(wide + 0.025, BASE_HEIGHT * 0.5, (deep + 0.025).min(0.19));
+            let plinth = show.mesh(rounded_box(half, 0.009, 2));
+            show.prop(GROUND + 40 + number as u32, plinth, slate, Vec3::new(at[0], at[1] + half.y, at[2]));
             for (part, (mesh, material)) in parts.into_iter().enumerate() {
                 let id = GROUND + 100 + (number * 16 + part) as u32;
-                show.prop(id, mesh, material, Vec3::new(at[0], at[1], at[2]));
+                show.prop(id, mesh, material, Vec3::new(at[0], at[1] + BASE_HEIGHT, at[2]));
                 if let Some(object) = show.scene.objects.last_mut() {
-                    let k = height / base;
                     object.transform.scale = Vec3::new(k, k, k);
                 }
             }
@@ -168,9 +183,9 @@ impl Show {
     fn room() -> Self {
         let camera = Turntable { target: Vec3::new(0.0, 1.15, -0.3), distance: 3.0, height: 0.55, frames_per_turn: 900 };
         let mut show = Self::empty(10, camera, 750);
-        let floor = show.material(texture::wood(512), [0.75, 0.7, 0.65, 1.0], 0.0, 0.45);
+        let floor = show.material(texture::planks(512), [0.8, 0.76, 0.72, 1.0], 0.0, 0.42);
         let wall = show.material(texture::atlas([[206, 196, 180]; 6]), [1.0; 4], 0.0, 0.95);
-        let wood = show.material(texture::wood(256), [0.55, 0.45, 0.4, 1.0], 0.0, 0.35);
+        let wood = show.material(texture::wood(512), [0.62, 0.5, 0.44, 1.0], 0.0, 0.4);
         let top = show.material(texture::metal(256), [0.85, 0.85, 0.87, 1.0], 0.1, 0.25);
         let brass = show.material(texture::gold(128), GOLD.albedo, GOLD.metallic, GOLD.roughness);
         show.ground(floor);
@@ -266,7 +281,7 @@ impl Show {
     }
 
     fn material(&mut self, texture: TextureData, albedo: [f32; 4], metallic: f32, roughness: f32) -> u32 {
-        self.materials.push(MaterialData { texture, normal_map: None, albedo, metallic, roughness });
+        self.materials.push(MaterialData { texture, normal_map: None, albedo, metallic, roughness, transmission: 0.0 });
         self.materials.len() as u32 - 1
     }
 
