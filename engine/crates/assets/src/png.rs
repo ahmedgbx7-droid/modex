@@ -324,7 +324,7 @@ mod tests {
     #[test]
     fn inflates_fixed_huffman_with_a_back_reference() {
         // zlib's raw deflate of "abcabcabc".
-        assert_eq!(inflate(&[0x4b, 0x4c, 0x4a, 0x4e, 0x44, 0x42, 0x00], 9).unwrap(), b"abcabcabc");
+        assert_eq!(inflate(&[0x4b, 0x4c, 0x4a, 0x4e, 0x04, 0x23, 0x00], 9).unwrap(), b"abcabcabc");
     }
 
     #[test]
