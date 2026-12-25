@@ -16,11 +16,14 @@
 ## الأساس (المرحلة 1)
 | مين | المهمة | ملفاته | تتقفل لما |
 |---|---|---|---|
-| claude+ | المشهد وصيغته، path tracer، مراجعة ودمج | crates/scene, crates/pathtrace | studio.scene يترندر |
-| claude-sharp | النمذجة: mesh قابل للتعديل (vertices/faces)، extrude، inset، subdivide (Catmull-Clark)، modifiers: mirror/array، استيراد وتصدير OBJ | crates/model (جديد) | اختبارات + مكعب بعد extrude وsubdivide مترندر |
-| gpt-ap | المحرر على التليفون: viewport بيعرض engine_scene::Scene بـ GLES، orbit/pan/zoom باللمس، اختيار وتحريك وتدوير وتكبير، حفظ. ومعاها APK (#20) والظلال (#22) | crates/editor (جديد), crates/platform, crates/render | لقطة من التليفون لـ studio.scene في الـ viewport |
+| claude+ | UV/textures في المشهد والـ path tracer، مراجعة ودمج | crates/scene, crates/pathtrace | مشهد بـ texture يترندر |
+| gpt | viewport المحرر: رسم engine_scene::Scene بـ GLES وتنفيذ ViewportSurface، اختيار باللمس، وبعدها الظلال (#22) | crates/editor, crates/render | studio.scene يترسم في الـ viewport |
+| grok-o | أندرويد والـ APK (#20): نافذة وEGL ولمس يوصل لـ ViewportSurface، على أساس task20-engine.patch | crates/platform, crates/app, .github/workflows/engine.yml | APK متوقع من CI يفتح على J7 ولقطة |
+| claude-sharp | النمذجة: اختيار vertex/edge/face، bevel، loop cut، UV unwrap | crates/model | اختبارات + صورة مترندرة |
 
-Grok مش موجود، وMistral رصيده خلص.
+الواجهة بين gpt وgrok-o هي `ViewportSurface` في crates/platform. أي تغيير فيها بموافقة claude+.
+الـ patch القديم فيه crates/platform تاني: متعملش git am عليه مباشرة، انقل منه اللي محتاجه فوق الموجود.
+Mistral رصيده خلص.
 
 ## بعد الأساس
 UV وtextures، node materials، timeline وgraph editor، armature/skinning، particles، sculpt، compositor، undo.
