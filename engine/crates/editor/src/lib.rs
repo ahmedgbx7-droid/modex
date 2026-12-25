@@ -60,6 +60,8 @@ struct TouchSlot {
     start: TouchPoint,
     /// Cleared once the finger drags or a second one joins.
     tap: bool,
+    /// The finger went down alone on the selected object, so dragging moves it.
+    grab: bool,
 }
 
 #[derive(Debug)]
@@ -189,15 +191,34 @@ impl Editor {
 
     fn put(&mut self, point: TouchPoint) {
         let alone = self.slots.iter().all(Option::is_none);
-        self.slots.iter_mut().flatten().for_each(|s| s.tap = false);
+        let grab = alone && self.selected.is_some() && self.pick_screen(point.x, point.y) == self.selected;
+        self.slots.iter_mut().flatten().for_each(|s| (s.tap, s.grab) = (false, false));
         if let Some(slot) = self.slots.iter_mut().find(|slot| slot.is_none()) {
-            *slot = Some(TouchSlot { point, previous: point, start: point, tap: alone });
+            *slot = Some(TouchSlot { point, previous: point, start: point, tap: alone, grab });
         }
+    }
+
+    /// Move the selected object in the view plane so it stays under the finger.
+    /// Assumes its parents are not rotated or scaled.
+    fn drag_selected(&mut self, dx: f32, dy: f32) {
+        let (Some(index), h) = (self.selected, self.viewport.1) else { return };
+        let origin = self.camera.position();
+        let forward = (self.camera.target - origin).normalized();
+        let right = cross(forward, Vec3::new(0.0, 1.0, 0.0)).normalized();
+        let up = cross(right, forward);
+        let depth = (self.scene.point(index, 0.0, Vec3::ZERO) - origin).dot(forward);
+        let per_pixel = 2.0 * depth * (FOV_Y * 0.5).tan() / h.max(1.0);
+        self.move_selected(right * (dx * per_pixel) + up * (-dy * per_pixel));
     }
 
     fn apply_gesture(&mut self) {
         let active: Vec<TouchSlot> = self.slots.iter().flatten().copied().collect();
         match active.as_slice() {
+            [one] if one.grab => {
+                if !one.tap {
+                    self.drag_selected(one.point.x - one.previous.x, one.point.y - one.previous.y);
+                }
+            }
             [one] => self.camera.orbit(one.point.x - one.previous.x, one.point.y - one.previous.y),
             [a, b] => {
                 let old_dx = a.previous.x - b.previous.x;
@@ -280,6 +301,22 @@ mod tests {
         editor.touch(TouchEvent::Up(centre));
         assert_eq!(editor.selected, Some(ball));
         assert_eq!(editor.pick_screen(640.0, 0.0), None);
+    }
+
+    #[test]
+    fn dragging_the_selected_object_moves_it_not_the_camera() {
+        let mut editor = Editor::open(STUDIO, None).unwrap();
+        editor.set_viewport(1280.0, 720.0);
+        assert!(editor.select_named("ball"));
+        let ball = editor.selected.unwrap();
+        editor.camera.target = editor.scene.point(ball, 0.0, Vec3::ZERO);
+        let (camera, before) = (editor.camera, editor.scene.objects[ball].position);
+        editor.touch(TouchEvent::Down(TouchPoint { id: 1, x: 640.0, y: 360.0 }));
+        editor.touch(TouchEvent::Move(TouchPoint { id: 1, x: 740.0, y: 360.0 }));
+        editor.touch(TouchEvent::Up(TouchPoint { id: 1, x: 740.0, y: 360.0 }));
+        assert_eq!(editor.camera, camera);
+        assert!(editor.scene.objects[ball].position.x > before.x);
+        assert_eq!(editor.selected, Some(ball));
     }
 
     #[test]

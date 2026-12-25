@@ -372,7 +372,7 @@ fn render_thread() {
     editor.camera.target = Vec3::new(0.0, 0.45, 0.0);
     editor.camera.pitch = 0.28;
     editor.camera.distance = 4.16;
-    let scene = renderer.upload_editable_scene(&editor.scene);
+    let mut scene = renderer.upload_editable_scene(&editor.scene);
     let mut frames: u32 = 0;
     let mut stamp = Instant::now();
     let mut attached = 0usize;
@@ -393,6 +393,7 @@ fn render_thread() {
         let _ = unsafe { poll(8, null_mut(), null_mut(), null_mut()) };
         if queue != 0 {
             pump_input(android, queue as *mut c_void, &mut editor);
+            renderer.sync_editable_scene(&editor.scene, &mut scene, editor.selected);
         }
         let position = editor.camera.position();
         let camera = Camera {
