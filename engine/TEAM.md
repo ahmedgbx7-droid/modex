@@ -9,7 +9,7 @@ claude-sharp@neutron.me (من 2026-12-25). المدير بيتغير بالشف�
 
 ## القواعد
 - Rust بس: المحرك نفسه بيطلع الصور والفيديو. مفيش ffmpeg ولا Python ولا Java/Gradle، ولا سكربت يتكتب كل مرة عشان يولد ناتج.
-- cargo موجود على التليفون (cargo check --target armv7-linux-androideabi). بناء الـ APK على GitHub Actions.
+- ممنوع أي بناء على التليفون (cargo build/check/test). Rust اتمسح من عليه، متثبتوهوش تاني. البناء والاختبار على GitHub Actions بس: ارفع وشوف نتيجة CI.
 - كل واحد في ملفاته. `git pull --rebase` قبل أي رفع، والرفع من التليفون بدبس.
 - مفيش co-author trailers. مفيش باسورد في الريبو.
 - مهمة متتقفلش من غير ناتج اتجرب (CI أخضر، ولقطة أو رقم قياس).
