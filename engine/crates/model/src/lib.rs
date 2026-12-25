@@ -2,15 +2,24 @@
 use engine_core::{cross, Vec3};
 use std::collections::HashMap;
 
+mod bevel;
 mod convert;
+mod loopcut;
 mod obj;
+mod select;
+mod unwrap;
 #[cfg(test)]
 mod tests;
+
+pub use select::{Edge, Hit, Selection};
 
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Mesh {
     pub vertices: Vec<Vec3>,
     pub faces: Vec<Vec<u32>>,
+    /// One UV per face corner, parallel to `faces`, V = 0 at the top of the image.
+    /// Empty when the mesh has no UVs. Editing the topology clears them.
+    pub uvs: Vec<Vec<[f32; 2]>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,7 +54,12 @@ impl Mesh {
                 vec![1, 2, 6, 5], vec![0, 4, 7, 3], vec![3, 7, 6, 2],
                 vec![0, 1, 5, 4], vec![4, 5, 6, 7], vec![0, 3, 2, 1],
             ],
+            uvs: Vec::new(),
         }
+    }
+
+    pub fn has_uvs(&self) -> bool {
+        !self.faces.is_empty() && self.uvs.len() == self.faces.len()
     }
 
     fn position(&self, i: u32) -> Vec3 {
@@ -79,6 +93,7 @@ impl Mesh {
             self.faces.push(vec![old[i], old[j], first + j as u32, first + i as u32]);
         }
         self.faces[face] = (first..first + n as u32).collect();
+        self.uvs.clear();
     }
 
     /// Push a face along its normal. The moved face keeps its index.
@@ -196,6 +211,7 @@ impl Mesh {
         }));
 
         let mut faces = Vec::new();
+        let mut uvs = Vec::new();
         for (f, face) in self.faces.iter().enumerate() {
             let n = face.len();
             for i in 0..n {
@@ -206,8 +222,17 @@ impl Mesh {
                     edge_start + sides[f][(i + n - 1) % n] as u32,
                 ]);
             }
+            if self.has_uvs() {
+                let uv = &self.uvs[f];
+                let mix = |a: [f32; 2], b: [f32; 2]| [(a[0] + b[0]) * 0.5, (a[1] + b[1]) * 0.5];
+                let sum = uv.iter().fold([0.0, 0.0], |s, c| [s[0] + c[0], s[1] + c[1]]);
+                let centre = [sum[0] / n as f32, sum[1] / n as f32];
+                for i in 0..n {
+                    uvs.push(vec![uv[i], mix(uv[i], uv[(i + 1) % n]), centre, mix(uv[(i + n - 1) % n], uv[i])]);
+                }
+            }
         }
-        Self { vertices, faces }
+        Self { vertices, faces, uvs }
     }
 
     pub fn subdivide(&self, levels: u32) -> Self {
@@ -248,7 +273,20 @@ impl Mesh {
             .collect();
         let mut faces: Vec<Vec<u32>> = kept.iter().map(|f| (*f).clone()).collect();
         faces.extend(kept.iter().map(|f| f.iter().rev().map(|&i| image[i as usize]).collect()));
-        Self { vertices, faces }
+        let mut uvs: Vec<Vec<[f32; 2]>> = Vec::new();
+        if self.has_uvs() {
+            uvs = self
+                .faces
+                .iter()
+                .zip(&self.uvs)
+                .filter(|(f, _)| !f.iter().all(|&i| get(self.position(i)).abs() <= WELD))
+                .map(|(_, uv)| uv.clone())
+                .collect();
+            let reflected: Vec<Vec<[f32; 2]>> =
+                uvs.iter().map(|uv| uv.iter().rev().copied().collect()).collect();
+            uvs.extend(reflected);
+        }
+        Self { vertices, faces, uvs }
     }
 
     /// `count` copies in total, each moved by `offset` from the one before.
@@ -258,6 +296,9 @@ impl Mesh {
             let first = out.vertices.len() as u32;
             out.vertices.extend(self.vertices.iter().map(|&p| p + offset * copy as f32));
             out.faces.extend(self.faces.iter().map(|f| f.iter().map(|i| i + first).collect()));
+            if self.has_uvs() {
+                out.uvs.extend(self.uvs.iter().cloned());
+            }
         }
         out
     }

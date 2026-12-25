@@ -115,3 +115,111 @@ fn smooth_data_shares_vertices() {
     assert_eq!(cube().to_mesh_data(true).vertices.len(), 8);
     assert_eq!(cube().to_mesh_data(false).vertices.len(), 24);
 }
+
+#[test]
+fn selection_modes_and_picking() {
+    let m = cube();
+    assert_eq!(m.edges().len(), 12);
+    let face = m.select_faces(&[4]);
+    assert_eq!((face.vertices.len(), face.edges.len()), (4, 4));
+    assert_eq!(m.select_vertices(&[4, 5, 6, 7]).faces, face.faces);
+    let edges: Vec<Edge> = face.edges.iter().copied().collect();
+    assert_eq!(m.select_edges(&edges), face);
+    assert_eq!(m.grow(&face).faces.len(), 5);
+    let hit = m.pick(Vec3::new(0.9, 0.7, 5.0), Vec3::new(0.0, 0.0, -1.0)).unwrap();
+    assert_eq!((hit.face, hit.vertex, hit.edge), (4, 6, Edge::new(5, 6)));
+    assert!((hit.distance - 4.0).abs() < 1e-5);
+    assert!(m.pick(Vec3::new(3.0, 0.0, 5.0), Vec3::new(0.0, 0.0, -1.0)).is_none());
+}
+
+#[test]
+fn loop_cut_ring_and_edge_loop() {
+    let mut m = cube();
+    let cut = m.loop_cut(Edge::new(0, 1), 0.25).unwrap();
+    assert_eq!((m.vertices.len(), m.faces.len(), cut.len()), (12, 10, 4));
+    assert!(closed(&m));
+    assert!((volume(&m) - 8.0).abs() < 1e-4);
+    assert!(m.vertices[8..].iter().all(|v| (v.x + 0.5).abs() < 1e-5));
+    assert_eq!(m.edge_loop(cut[0]).len(), 4);
+    assert!(m.loop_cut(cut[0], 1.5).is_err());
+}
+
+#[test]
+fn loop_cut_stops_at_other_faces_without_holes() {
+    let mut m = cube();
+    m.extrude(2, 1.0).unwrap();
+    m.bevel(&[Edge::new(0, 1)], 0.2).unwrap();
+    let edge = m.edges()[0];
+    m.loop_cut(edge, 0.5).unwrap();
+    assert!(closed(&m));
+}
+
+#[test]
+fn bevel_one_some_and_all_edges() {
+    let mut one = cube();
+    one.bevel(&[Edge::new(4, 5)], 0.2).unwrap();
+    assert_eq!((one.vertices.len(), one.faces.len()), (10, 7));
+    assert!(closed(&one));
+    assert!((volume(&one) - (8.0 - 0.04)).abs() < 1e-4);
+
+    let mut two = cube();
+    two.bevel(&[Edge::new(4, 5), Edge::new(5, 6)], 0.2).unwrap();
+    assert!(closed(&two));
+
+    let mut all = cube();
+    all.bevel(&cube().edges(), 0.2).unwrap();
+    assert_eq!((all.vertices.len(), all.faces.len()), (24, 26));
+    assert!(closed(&all));
+    assert!(volume(&all) < 8.0 && volume(&all) > 7.0);
+
+    let mut wide = cube();
+    assert!(wide.bevel(&cube().edges(), 1.5).is_err());
+    assert_eq!(wide, cube());
+}
+
+#[test]
+fn unwrap_cube_into_six_even_charts() {
+    let mut m = cube();
+    assert_eq!(m.unwrap_uv(66.0, &[]), 6);
+    assert!(m.has_uvs());
+    assert!(m.uvs.iter().flatten().flatten().all(|&c| (0.0..=1.0).contains(&c)));
+    let area = |uv: &[[f32; 2]]| {
+        (0..uv.len())
+            .map(|i| {
+                let (a, b) = (uv[i], uv[(i + 1) % uv.len()]);
+                a[0] * b[1] - b[0] * a[1]
+            })
+            .sum::<f32>()
+            .abs()
+            * 0.5
+    };
+    let first = area(&m.uvs[0]);
+    assert!(first > 0.05 && m.uvs.iter().all(|uv| (area(uv) - first).abs() < 1e-5));
+    let low: Vec<[f32; 2]> = m
+        .uvs
+        .iter()
+        .map(|uv| uv.iter().fold([1.0f32, 1.0], |s, c| [s[0].min(c[0]), s[1].min(c[1])]))
+        .collect();
+    let side = first.sqrt();
+    for (i, a) in low.iter().enumerate() {
+        for b in &low[i + 1..] {
+            assert!((a[0] - b[0]).abs() >= side || (a[1] - b[1]).abs() >= side, "charts overlap");
+        }
+    }
+}
+
+#[test]
+fn seams_split_charts_and_uvs_follow_modifiers() {
+    let mut m = cube().catmull_clark();
+    let whole = m.clone().unwrap_uv(89.0, &[]);
+    let seams = m.edges();
+    assert!(m.unwrap_uv(89.0, &seams) == 24 && whole < 24);
+    let stack = [Modifier::Mirror(Axis::X), Modifier::Subdivide { levels: 1 }];
+    assert!(m.with_modifiers(&stack).has_uvs());
+    let back = Mesh::from_obj(&m.to_obj()).unwrap();
+    assert!(back.has_uvs());
+    let same = back.uvs.iter().flatten().zip(m.uvs.iter().flatten());
+    assert!(same.into_iter().all(|(a, b)| (a[0] - b[0]).abs() < 1e-5 && (a[1] - b[1]).abs() < 1e-5));
+    m.extrude(0, 0.1).unwrap();
+    assert!(!m.has_uvs());
+}
