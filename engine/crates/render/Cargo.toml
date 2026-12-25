@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 [dependencies]
 engine-core.workspace = true
-
+engine-assets.workspace = true
+engine-scene.workspace = true
 [dev-dependencies]
 engine-assets = { path = "../assets" }

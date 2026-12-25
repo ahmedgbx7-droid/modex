@@ -1,6 +1,6 @@
 #![allow(dead_code)]
 //! GPU renderer for the Modex 3D engine.
-mod egl; mod gl; mod gles; mod material; mod math; mod mesh; mod quality; mod texture;
+mod egl; mod gl; mod gles; mod material; mod math; mod mesh; mod quality; mod scene_adapter; mod texture;
 pub use egl::{EglContext,EglError}; pub use gles::{GlesError,GlesRenderer}; pub use material::{AmbientLight,DirectionalLight,Material}; pub use math::{Frustum,Mat4}; pub use mesh::{Mesh,Vertex}; pub use quality::{PassTimings,QualityPreset,RenderQuality}; pub use texture::Texture;
 use engine_core::{Scene,Vec3};
 #[derive(Clone,Copy,Debug,PartialEq)] pub struct Camera{pub position:Vec3,pub forward:Vec3,pub fov_y_radians:f32,pub near:f32,pub far:f32}

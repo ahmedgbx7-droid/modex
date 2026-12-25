@@ -1,0 +1,46 @@
+//! Adapter from the editable scene format to the GLES renderer's core scene.
+use crate::{GlesRenderer, Material, Mesh, Vertex};
+use engine_core::{EntityId, Quat, Scene as CoreScene, SceneObject, Transform, Vec3};
+use engine_scene::{Kind, Shading, Scene};
+
+const STUDIO_SCENE: &str = include_str!("../../../examples/scenes/studio.scene");
+fn qmul(a: Quat, b: Quat) -> Quat {
+    Quat { w: a.w * b.w - a.v.dot(b.v), v: a.v * b.w + b.v * a.w + engine_core::cross(a.v, b.v) }
+}
+
+impl GlesRenderer {
+    /// Upload every editable mesh through `Object::mesh()` and return the
+    /// engine-core draw list consumed by the existing GLES renderer.
+    pub fn upload_editable_scene(&mut self, scene: &Scene) -> CoreScene {
+        let mut world = CoreScene::default();
+        for (index, object) in scene.objects.iter().enumerate() {
+            let Kind::Mesh { material, .. } = object.kind else { continue };
+            let Some(data) = object.mesh() else { continue };
+            let vertices = data.vertices.iter().map(|v| Vertex { position: v.position, normal: v.normal, uv: v.uv }).collect();
+            self.set_mesh(index as u32, Mesh { vertices, indices: data.indices.clone(), radius: 0.0 });
+            let source = &scene.materials[material];
+            let colour = source.colour;
+            let mut gpu = Material::solid(colour.x, colour.y, colour.z);
+            match source.shading {
+                Shading::Diffuse => {}
+                Shading::Metal { roughness } => { gpu.metallic = 1.0; gpu.roughness = roughness; }
+                Shading::Glass { .. } => { gpu = Material::glass(colour.x, colour.y, colour.z, 0.75); }
+            }
+            self.set_material(index as u32, gpu);
+            let position = scene.point(index, 0.0, Vec3::ZERO);
+            let rx = Quat::from_axis_angle(Vec3::new(1.0, 0.0, 0.0), object.rotation.x.to_radians());
+            let ry = Quat::from_axis_angle(Vec3::new(0.0, 1.0, 0.0), object.rotation.y.to_radians());
+            let rz = Quat::from_axis_angle(Vec3::new(0.0, 0.0, 1.0), object.rotation.z.to_radians());
+            let rotation = qmul(qmul(rx, ry), rz);
+            world.objects.push(SceneObject { id: EntityId(index as u32), mesh: index as u32, material: index as u32, transform: Transform { position, rotation, scale: object.scale } });
+        }
+        world
+    }
+
+    /// Embedded scene used by the NativeActivity APK, so it needs no Java or
+    /// filesystem access on the phone.
+    pub fn upload_embedded_studio(&mut self) -> Result<CoreScene, String> {
+        let scene = Scene::parse(STUDIO_SCENE)?;
+        Ok(self.upload_editable_scene(&scene))
+    }
+}
