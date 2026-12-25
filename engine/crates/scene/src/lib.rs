@@ -11,7 +11,8 @@
 //!   texture MATERIAL png PATH [tile U V]
 //! Editable shapes, which also take modifiers (applied in order):
 //!   mesh NAME MATERIAL cube HX HY HZ | obj PATH (relative to the scene file)
-//!   mirror x|y|z    array COUNT DX DY DZ    subdivide LEVELS
+//!   mesh NAME MATERIAL cylinder R HALF_HEIGHT | spin R Y R Y ...
+//!   mirror x|y|z    array COUNT DX DY DZ    subdivide LEVELS    solidify THICKNESS
 //! The lines below change the last object:
 //!   parent NAME (defined earlier)   at X Y Z   rot X Y Z (degrees)   scale X Y Z
 //!   key SECONDS at|rot|scale X Y Z
@@ -56,6 +57,9 @@ pub enum Primitive {
     /// (radius, height) pairs, bottom to top.
     Lathe { profile: Vec<(f32, f32)> },
     Cube { half: Vec3 },
+    Cylinder { radius: f32, half_height: f32 },
+    /// Editable lathe.
+    Spin { profile: Vec<(f32, f32)> },
     Obj { path: String, mesh: Mesh },
 }
 
@@ -64,6 +68,8 @@ impl Primitive {
     fn editable(&self) -> Option<Mesh> {
         match self {
             Self::Cube { half } => Some(Mesh::cube(*half)),
+            Self::Cylinder { radius, half_height } => Some(Mesh::cylinder(*radius, *half_height, 32)),
+            Self::Spin { profile } => Some(Mesh::spin(profile, 32)),
             Self::Obj { mesh, .. } => Some(mesh.clone()),
             _ => None,
         }
@@ -77,6 +83,8 @@ impl Primitive {
             Self::Lathe { profile } => lathe(profile, 64),
             Self::Cube { half } => Mesh::cube(*half).to_mesh_data(false),
             Self::Obj { mesh, .. } => mesh.to_mesh_data(false),
+            Self::Cylinder { radius, half_height } => Mesh::cylinder(*radius, *half_height, 32).to_mesh_data(false),
+            Self::Spin { profile } => Mesh::spin(profile, 32).to_mesh_data(false),
         }
     }
 }
@@ -300,6 +308,17 @@ impl Scene {
                         Primitive::Lathe { profile }
                     }
                     "cube" => Primitive::Cube { half: vec(4)? },
+                    "cylinder" => Primitive::Cylinder { radius: num(4)?, half_height: num(5)? },
+                    "spin" => {
+                        let mut profile = Vec::new();
+                        for i in (4..w.len()).step_by(2) {
+                            profile.push((num(i)?, num(i + 1)?));
+                        }
+                        if profile.len() < 2 {
+                            return Err("spin needs two points".into());
+                        }
+                        Primitive::Spin { profile }
+                    }
                     "obj" => {
                         let path = word(4)?;
                         let file = local_file(path, folder)?;
@@ -357,6 +376,9 @@ impl Scene {
                 let levels = word(1)?.parse().map_err(|_| "bad level".to_string())?;
                 self.modifier(Modifier::Subdivide { levels })?;
             }
+            "solidify" => {
+                self.modifier(Modifier::Solidify { thickness: num(1)? })?;
+            }
             "key" => {
                 let channel = match word(2)? {
                     "at" => Channel::Position,
@@ -376,7 +398,7 @@ impl Scene {
     fn modifier(&mut self, modifier: Modifier) -> Result<(), String> {
         let o = self.objects.last_mut().ok_or("no object")?;
         let Kind::Mesh { primitive, .. } = &o.kind else { return Err("modifiers need a mesh".into()) };
-        let base = primitive.editable().ok_or("modifiers need a cube or obj shape")?;
+        let base = primitive.editable().ok_or("modifiers need an editable shape")?;
         let mut faces = base.faces.iter().map(|f| f.len()).sum::<usize>();
         for m in o.modifiers.iter().chain([&modifier]) {
             // Upper estimates, counted in face corners.
@@ -384,6 +406,7 @@ impl Scene {
                 Modifier::Mirror(_) => 2,
                 Modifier::Array { count, .. } => (count as usize).max(1),
                 Modifier::Subdivide { levels } => 4usize.saturating_pow(levels),
+                Modifier::Solidify { .. } => 6,
             };
             faces = faces.saturating_mul(factor);
         }
@@ -438,6 +461,10 @@ impl Scene {
                         }
                         Primitive::Cube { half } => format!("cube {}", v(*half)),
                         Primitive::Obj { path, .. } => format!("obj {path}"),
+                        Primitive::Cylinder { radius, half_height } => format!("cylinder {radius} {half_height}"),
+                        Primitive::Spin { profile } => {
+                            profile.iter().fold("spin".to_string(), |s, (r, y)| format!("{s} {r} {y}"))
+                        }
                     };
                     format!("mesh {name} {} {shape}\n", self.materials[*material].name)
                 }
@@ -453,6 +480,7 @@ impl Scene {
                     Modifier::Mirror(Axis::Z) => "mirror z\n".to_string(),
                     Modifier::Array { count, offset } => format!("array {count} {}\n", v(offset)),
                     Modifier::Subdivide { levels } => format!("subdivide {levels}\n"),
+                    Modifier::Solidify { thickness } => format!("solidify {thickness}\n"),
                 };
             }
             for k in &o.keys {
@@ -519,6 +547,14 @@ mod tests {
         assert_eq!(Scene::parse(&s.to_text()).unwrap().to_text(), s.to_text());
         assert!(Scene::parse("material m diffuse 1 1 1\nmesh c m cube 1 1 1\nsubdivide 30").is_err());
         assert!(Scene::parse("material m diffuse 1 1 1\nmesh c m obj ../x.obj").is_err());
+    }
+
+    #[test]
+    fn cylinder_and_spin_parse_and_round_trip() {
+        let text = "material m diffuse 1 1 1\nmesh c m cylinder 1 2\nsubdivide 1\nmesh v m spin 0 0 1 0 0.5 2\nsolidify 0.1\n";
+        let s = Scene::parse(text).unwrap();
+        assert!(s.objects.iter().all(|o| !o.mesh().unwrap().indices.is_empty()));
+        assert_eq!(Scene::parse(&s.to_text()).unwrap().to_text(), s.to_text());
     }
 
     #[test]

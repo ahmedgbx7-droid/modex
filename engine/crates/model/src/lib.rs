@@ -36,6 +36,7 @@ pub enum Modifier {
     Mirror(Axis),
     Array { count: u32, offset: Vec3 },
     Subdivide { levels: u32 },
+    Solidify { thickness: f32 },
 }
 
 /// Vertices closer than this to the mirror plane are welded to it.
@@ -309,6 +310,7 @@ impl Mesh {
             Modifier::Mirror(axis) => m.mirror(axis),
             Modifier::Array { count, offset } => m.array(count, offset),
             Modifier::Subdivide { levels } => m.subdivide(levels),
+            Modifier::Solidify { thickness } => m.solidify(thickness),
         })
     }
 }
