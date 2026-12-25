@@ -7,6 +7,7 @@ mod convert;
 mod loopcut;
 mod obj;
 mod select;
+mod shapes;
 mod unwrap;
 #[cfg(test)]
 mod tests;

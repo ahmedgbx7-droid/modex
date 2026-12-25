@@ -223,3 +223,33 @@ fn seams_split_charts_and_uvs_follow_modifiers() {
     m.extrude(0, 0.1).unwrap();
     assert!(!m.has_uvs());
 }
+
+#[test]
+fn primitives_are_closed_and_outward() {
+    for (m, expected) in [
+        (Mesh::cylinder(1.0, 1.0, 64), std::f32::consts::TAU),
+        (Mesh::uv_sphere(1.0, 32, 64), 4.18879),
+        (Mesh::torus(2.0, 0.5, 32, 64), 9.8696),
+    ] {
+        assert!(closed(&m));
+        let v = volume(&m);
+        assert!((v - expected).abs() < expected * 0.02, "{v} != {expected}");
+    }
+}
+
+#[test]
+fn solidify_closes_an_open_surface() {
+    let plane = Mesh {
+        vertices: vec![
+            Vec3::new(0.0, 0.0, 0.0),
+            Vec3::new(0.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 1.0),
+            Vec3::new(1.0, 0.0, 0.0),
+        ],
+        faces: vec![vec![0, 1, 2, 3]],
+        uvs: Vec::new(),
+    };
+    let m = plane.solidify(0.25);
+    assert!(closed(&m));
+    assert!((volume(&m) - 0.25).abs() < 1e-5);
+}
