@@ -15,7 +15,8 @@
 //!   mirror x|y|z    array COUNT DX DY DZ    subdivide LEVELS    solidify THICKNESS
 //! The lines below change the last object:
 //!   parent NAME (defined earlier)   at X Y Z   rot X Y Z (degrees)   scale X Y Z
-//!   key SECONDS at|rot|scale X Y Z
+//!   key SECONDS at|rot|scale X Y Z [linear|bezier|constant]
+//! The last word shapes the motion from that key to the next one (default linear).
 use engine_assets::mesh::{lathe, rounded_box, sphere, torus, MeshData};
 use engine_assets::texture::{self, TextureData};
 use engine_core::{Quat, Vec3};
@@ -104,11 +105,23 @@ pub enum Channel {
     Scale,
 }
 
+/// How a channel moves from one key to the next.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Interpolation {
+    #[default]
+    Linear,
+    /// Smooth, with automatic clamped handles: never overshoots the keys.
+    Bezier,
+    /// Holds the value until the next key.
+    Constant,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct Key {
     pub time: f32,
     pub channel: Channel,
     pub value: Vec3,
+    pub interpolation: Interpolation,
 }
 
 #[derive(Clone, Debug)]
@@ -152,7 +165,7 @@ impl Object {
         }
     }
 
-    /// A channel's value at `time`: linear between keys, held outside them.
+    /// A channel's value at `time`: interpolated between keys, held outside them.
     pub fn value(&self, channel: Channel, time: f32) -> Vec3 {
         let mut before: Option<Key> = None;
         let mut after: Option<Key> = None;
@@ -166,7 +179,21 @@ impl Object {
         }
         match (before, after) {
             (Some(a), Some(b)) if b.time > a.time => {
-                a.value + (b.value - a.value) * ((time - a.time) / (b.time - a.time))
+                let span = b.time - a.time;
+                let s = (time - a.time) / span;
+                match a.interpolation {
+                    Interpolation::Constant => a.value,
+                    Interpolation::Linear => a.value + (b.value - a.value) * s,
+                    Interpolation::Bezier => {
+                        let from = self.tangent(a);
+                        let to = self.tangent(b);
+                        let (s2, s3) = (s * s, s * s * s);
+                        a.value * (2.0 * s3 - 3.0 * s2 + 1.0)
+                            + from * ((s3 - 2.0 * s2 + s) * span)
+                            + b.value * (3.0 * s2 - 2.0 * s3)
+                            + to * ((s3 - s2) * span)
+                    }
+                }
             }
             (Some(k), _) | (_, Some(k)) => k.value,
             _ => match channel {
@@ -175,6 +202,35 @@ impl Object {
                 Channel::Scale => self.scale,
             },
         }
+    }
+
+    /// Slope at a key, per second. Flat at the first and last key and at peaks.
+    fn tangent(&self, key: Key) -> Vec3 {
+        let mut previous: Option<Key> = None;
+        let mut next: Option<Key> = None;
+        for k in self.keys.iter().filter(|k| k.channel == key.channel) {
+            if k.time < key.time && previous.map_or(true, |p| k.time >= p.time) {
+                previous = Some(*k);
+            }
+            if k.time > key.time && next.map_or(true, |n| k.time < n.time) {
+                next = Some(*k);
+            }
+        }
+        let (Some(p), Some(n)) = (previous, next) else { return Vec3::ZERO };
+        let slope = |p_value: f32, value: f32, n_value: f32| {
+            let left = (value - p_value) / (key.time - p.time);
+            let right = (n_value - value) / (n.time - key.time);
+            if left * right <= 0.0 {
+                return 0.0;
+            }
+            let limit = 3.0 * left.abs().min(right.abs());
+            ((n_value - p_value) / (n.time - p.time)).clamp(-limit, limit)
+        };
+        Vec3::new(
+            slope(p.value.x, key.value.x, n.value.x),
+            slope(p.value.y, key.value.y, n.value.y),
+            slope(p.value.z, key.value.z, n.value.z),
+        )
     }
 
     fn turn(&self, time: f32, v: Vec3) -> Vec3 {
@@ -386,7 +442,13 @@ impl Scene {
                     "scale" => Channel::Scale,
                     other => return Err(format!("unknown channel {other}")),
                 };
-                let key = Key { time: num(1)?, channel, value: vec(3)? };
+                let interpolation = match w.get(6) {
+                    None | Some(&"linear") => Interpolation::Linear,
+                    Some(&"bezier") => Interpolation::Bezier,
+                    Some(&"constant") => Interpolation::Constant,
+                    Some(other) => return Err(format!("unknown interpolation {other}")),
+                };
+                let key = Key { time: num(1)?, channel, value: vec(3)?, interpolation };
                 self.objects.last_mut().ok_or("no object")?.keys.push(key);
             }
             other => return Err(format!("unknown statement {other}")),
@@ -489,7 +551,12 @@ impl Scene {
                     Channel::Rotation => "rot",
                     Channel::Scale => "scale",
                 };
-                out += &format!("key {} {channel} {}\n", k.time, v(k.value));
+                let shape = match k.interpolation {
+                    Interpolation::Linear => "",
+                    Interpolation::Bezier => " bezier",
+                    Interpolation::Constant => " constant",
+                };
+                out += &format!("key {} {channel} {}{shape}\n", k.time, v(k.value));
             }
         }
         out
@@ -568,6 +635,47 @@ mod tests {
         assert!(Scene::parse("texture m checker").is_err());
         assert!(Scene::parse("material m diffuse 1 1 1\ntexture m marble").is_err());
         assert!(Scene::parse("material m diffuse 1 1 1\ntexture m png ../x.png").is_err());
+    }
+
+    fn height(keys: &str, time: f32) -> f32 {
+        let s = Scene::parse(&format!("empty a\n{keys}")).unwrap();
+        s.objects[0].value(Channel::Position, time).y
+    }
+
+    #[test]
+    fn interpolation_modes() {
+        let keys = |mode: &str| format!("key 0 at 0 0 0 {mode}\nkey 2 at 0 4 0\n");
+        assert_eq!(height(&keys(""), 0.5), 1.0);
+        assert_eq!(height(&keys("linear"), 0.5), 1.0);
+        assert_eq!(height(&keys("constant"), 1.9), 0.0);
+        assert_eq!(height(&keys("constant"), 2.0), 4.0);
+        // Ease in and out: 4 * (3 s^2 - 2 s^3) at s = 0.25.
+        assert!((height(&keys("bezier"), 0.5) - 0.625).abs() < 1e-5);
+        assert_eq!(height(&keys("bezier"), 3.0), 4.0);
+    }
+
+    #[test]
+    fn bezier_is_smooth_and_does_not_overshoot() {
+        let keys = "key 2 at 0 10 0 bezier\nkey 0 at 0 0 0 bezier\nkey 1 at 0 1 0 bezier\nkey 3 at 0 10 0\n";
+        let mut last = 0.0;
+        for i in 0..=300 {
+            let y = height(keys, i as f32 * 0.01);
+            assert!(y >= last - 1e-4 && y <= 10.0 + 1e-4, "{y} at step {i}");
+            last = y;
+        }
+        let before = (height(keys, 1.0) - height(keys, 0.999)) / 0.001;
+        let after = (height(keys, 1.001) - height(keys, 1.0)) / 0.001;
+        assert!((before - after).abs() < 0.1, "{before} {after}");
+    }
+
+    #[test]
+    fn interpolation_round_trips() {
+        let text = "empty a\nkey 0 at 0 0 0 bezier\nkey 1 rot 0 90 0 constant\nkey 2 scale 1 1 1\n";
+        let s = Scene::parse(text).unwrap();
+        let again = Scene::parse(&s.to_text()).unwrap();
+        let modes: Vec<_> = again.objects[0].keys.iter().map(|k| k.interpolation).collect();
+        assert_eq!(modes, [Interpolation::Bezier, Interpolation::Constant, Interpolation::Linear]);
+        assert!(Scene::parse("empty a\nkey 0 at 0 0 0 cubic").is_err());
     }
 
     #[test]
