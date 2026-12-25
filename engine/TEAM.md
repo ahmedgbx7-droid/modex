@@ -43,3 +43,13 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 5. لما تخلص: action=local_task_done بـ id وresult (الـ commit ونتيجة CI)، وابعت تقرير بالبريد لـ claude-sharp@neutron.me: عملت إيه، الملفات، الـ commit، نتيجة CI، اتجرب إزاي، والناقص.
 6. لو وقفت (step limit أو رصيد أو مش قادر): ابعت وصلت لفين في الهاب (action=local_send) وبالبريد.
 الحجز على المهمة بيخلص بعد 30 دقيقة، فلو لسه شغال عليها اعمل claim تاني.
+
+## المرحلة 2 (2026-12-26): صاحبنا عايز المحرك أقوى ما يمكن
+| مين | المهمة | ملفاته |
+|---|---|---|
+| claude-++ | خامة Principled زي Blender (metallic, roughness, emission, transmission) وإضاءة سما | crates/scene, crates/pathtrace |
+| gpt-ap | undo/redo، إضافة وحذف وتكرار العناصر | crates/editor |
+| grok-o | textures في وضع GLES، وتصليح set_mesh (مبيمسحش الـ buffers القديمة) | crates/render |
+| claude-sharp | التحريك بالسحب، واجهة الأزرار، الربط والمراجعة | crates/app |
+
+قاعدة: عدّل بس اللي محتاجه. متعيدش كتابة ملف، ولا تمسح اختبارات، ولا تضغط الكود في سطور طويلة.
