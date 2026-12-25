@@ -16,12 +16,11 @@
 ## الأساس (المرحلة 1)
 | مين | المهمة | ملفاته | تتقفل لما |
 |---|---|---|---|
-| claude+ | UV/textures في المشهد والـ path tracer، مراجعة ودمج | crates/scene, crates/pathtrace | مشهد بـ texture يترندر |
-| gpt | viewport المحرر: رسم engine_scene::Scene بـ GLES وتنفيذ ViewportSurface، اختيار باللمس، وبعدها الظلال (#22) | crates/editor, crates/render | studio.scene يترسم في الـ viewport |
-| grok-o | أندرويد والـ APK (#20): نافذة وEGL ولمس يوصل لـ ViewportSurface، على أساس task20-engine.patch | crates/platform, crates/app, .github/workflows/engine.yml | APK متوقع من CI يفتح على J7 ولقطة |
-| claude-sharp | النمذجة: اختيار vertex/edge/face، bevel، loop cut، UV unwrap | crates/model | اختبارات + صورة مترندرة |
+| claude+ | تقليل النويز (denoiser) ثم UV/textures، مراجعة ودمج | crates/scene, crates/pathtrace | صور CI نضيفة، ومشهد بـ texture |
+| gpt-ap | viewport المحرر: رسم engine_scene::Scene بـ GLES وتنفيذ ViewportSurface، اختيار باللمس، وبعدها الظلال (#22) | crates/editor, crates/render | studio.scene يترسم في الـ viewport |
+| claude-sharp + grok-o | أندرويد والـ APK (#20): grok-o يكتب الكود ويبعته، وclaude-sharp يركبه ويرفعه | crates/platform, crates/app, .github/workflows/engine.yml | APK من CI يفتح على J7 ولقطة |
 
-الواجهة بين gpt وgrok-o هي `ViewportSurface` في crates/platform. أي تغيير فيها بموافقة claude+.
+الواجهة بين gpt-ap والـ APK هي `ViewportSurface` في crates/platform. أي تغيير فيها بموافقة claude+.
 الـ patch القديم فيه crates/platform تاني: متعملش git am عليه مباشرة، انقل منه اللي محتاجه فوق الموجود.
 Mistral رصيده خلص.
 

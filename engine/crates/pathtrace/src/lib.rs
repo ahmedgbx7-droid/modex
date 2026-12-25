@@ -3,10 +3,12 @@
 //! thin-lens camera. No dependencies beyond the engine's mesh and texture types.
 mod bridge;
 mod bvh;
+mod denoise;
 pub mod png;
 
 pub use bridge::from_scene;
 use bvh::{Bvh, Tri};
+use denoise::{demodulate, luminance, Pixel};
 use engine_assets::mesh::MeshData;
 use engine_assets::texture::TextureData;
 use engine_core::{cross, Vec3};
@@ -188,7 +190,8 @@ impl Scene {
         sum
     }
 
-    fn trace(&self, mut o: Vec3, mut d: Vec3, rng: &mut Rng) -> Vec3 {
+    /// `guide` receives the albedo and normal of the first diffuse surface.
+    fn trace(&self, mut o: Vec3, mut d: Vec3, rng: &mut Rng, guide: &mut Option<(Vec3, Vec3)>) -> Vec3 {
         let mut light = Vec3::ZERO;
         let mut through = Vec3::new(1.0, 1.0, 1.0);
         // Materials of the dielectric volumes the ray is inside.
@@ -254,6 +257,7 @@ impl Scene {
                 Surface::Diffuse => {
                     o = p + normal * 2e-4;
                     through = mul(through, colour);
+                    guide.get_or_insert((Vec3::new(through.x.min(1.0), through.y.min(1.0), through.z.min(1.0)), shading));
                     light += mul(through, self.direct(o, shading, rng));
                     d = (shading + rng.unit()).normalized();
                     if d.dot(normal) <= 0.0 {
@@ -322,14 +326,19 @@ impl Scene {
 
     /// Renders on all cores and returns gamma-encoded RGB8, top row first.
     pub fn render(&self, camera: &Camera, width: u32, height: u32, samples: u32) -> Vec<u8> {
+        self.image(camera, width, height, samples, true)
+    }
+
+    fn image(&self, camera: &Camera, width: u32, height: u32, samples: u32, denoised: bool) -> Vec<u8> {
         let forward = (camera.target - camera.eye).normalized();
         let right = cross(forward, Vec3::new(0.0, 1.0, 0.0)).normalized();
         let up = cross(right, forward);
         let focus = (camera.target - camera.eye).length();
         let half = (camera.fov.to_radians() * 0.5).tan();
         let aspect = width as f32 / height as f32;
-        let mut image = vec![0u8; (width * height * 3) as usize];
-        let rows = Mutex::new(image.chunks_mut(width as usize * 3));
+        let blank = Pixel { colour: Vec3::ZERO, albedo: Vec3::ZERO, normal: Vec3::ZERO, variance: 0.0 };
+        let mut pixels = vec![blank; (width * height) as usize];
+        let rows = Mutex::new(pixels.chunks_mut(width as usize));
         let done = AtomicUsize::new(0);
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         std::thread::scope(|scope| {
@@ -344,29 +353,51 @@ impl Scene {
                     for x in 0..width {
                         let mut rng = Rng((((y as u64) << 32) | x as u64).wrapping_mul(0x9e37_79b9_7f4a_7c15) | 1);
                         let mut sum = Vec3::ZERO;
-                        for _ in 0..samples {
+                        let (mut albedo, mut normal) = (Vec3::ZERO, Vec3::ZERO);
+                        let (mut mean, mut m2) = (0.0f32, 0.0f32);
+                        for n in 0..samples {
                             let sx = ((x as f32 + rng.next()) / width as f32 * 2.0 - 1.0) * half * aspect;
                             let sy = (1.0 - (y as f32 + rng.next()) / height as f32 * 2.0) * half;
                             let aim = camera.eye + (forward + right * sx + up * sy) * focus;
                             let r = rng.next().sqrt() * camera.aperture;
                             let (s, c) = (rng.next() * std::f32::consts::TAU).sin_cos();
                             let eye = camera.eye + right * (r * c) + up * (r * s);
-                            let colour = self.trace(eye, (aim - eye).normalized(), &mut rng);
+                            let mut guide = None;
+                            let colour = self.trace(eye, (aim - eye).normalized(), &mut rng, &mut guide);
                             // Clamp fireflies.
-                            sum += Vec3::new(colour.x.min(12.0), colour.y.min(12.0), colour.z.min(12.0));
+                            let colour = Vec3::new(colour.x.min(12.0), colour.y.min(12.0), colour.z.min(12.0));
+                            sum += colour;
+                            let (a, n_hit) = guide.unwrap_or((Vec3::new(1.0, 1.0, 1.0), Vec3::ZERO));
+                            albedo += a;
+                            normal += n_hit;
+                            let l = luminance(demodulate(colour, a));
+                            let delta = l - mean;
+                            mean += delta / (n + 1) as f32;
+                            m2 += delta * (l - mean);
                         }
                         let k = 1.0 / samples as f32;
-                        for (i, c) in [sum.x, sum.y, sum.z].into_iter().enumerate() {
-                            // ACES-like filmic curve, then display gamma.
-                            let c = c * k;
-                            let c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
-                            row[x as usize * 3 + i] = (c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5) as u8;
-                        }
+                        row[x as usize] = Pixel {
+                            colour: sum * k,
+                            albedo: albedo * k,
+                            normal: normal * k,
+                            variance: m2 * k / (samples.max(2) - 1) as f32,
+                        };
                     }
                 });
             }
         });
         drop(rows);
+        if denoised {
+            denoise::denoise(&mut pixels, width as usize, threads);
+        }
+        let mut image = Vec::with_capacity(pixels.len() * 3);
+        for p in pixels {
+            for c in [p.colour.x, p.colour.y, p.colour.z] {
+                // ACES-like filmic curve, then display gamma.
+                let c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
+                image.push((c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5) as u8);
+            }
+        }
         image
     }
 }
@@ -399,6 +430,20 @@ mod tests {
         let glass = Surface::Dielectric { ior: 1.5, priority: 1, absorb: Vec3::ZERO };
         let image = ball(glass, Vec3::new(1.0, 1.0, 1.0)).render(&camera(), 9, 9, 32);
         assert!(image[(4 * 9 + 4) * 3] > 40);
+    }
+
+    #[test]
+    fn denoising_brings_a_noisy_render_closer_to_the_reference() {
+        let mut b = SceneBuilder::default();
+        let m = b.material(Material { colour: Vec3::new(0.6, 0.6, 0.6), texture: None, surface: Surface::Diffuse });
+        b.add(&sphere(1.0, 32, 48), m, Vec3::ZERO);
+        b.lights.push(Light { corner: Vec3::new(-0.5, 2.5, 1.0), u: Vec3::new(1.0, 0.0, 0.0), v: Vec3::new(0.0, 0.0, 1.0), emission: Vec3::new(8.0, 8.0, 8.0) });
+        let scene = b.build();
+        let reference = scene.image(&camera(), 48, 48, 512, false);
+        let error = |image: Vec<u8>| image.iter().zip(&reference).map(|(&a, &b)| (a as f64 - b as f64).powi(2)).sum::<f64>();
+        let noisy = error(scene.image(&camera(), 48, 48, 8, false));
+        let clean = error(scene.image(&camera(), 48, 48, 8, true));
+        assert!(clean < noisy * 0.7, "{clean} vs {noisy}");
     }
 
     #[test]
