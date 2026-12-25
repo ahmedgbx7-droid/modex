@@ -1,14 +1,12 @@
 #![allow(clippy::all)]
 mod game;
 mod scenes;
-mod video;
 
 #[cfg(target_os = "android")]
 mod android_main;
 
 pub use scenes::{record, MaterialData, Show, FPS};
 pub use game::{DemoGame, Game, GameInput};
-pub use video::{FfmpegCapture, FfmpegPipe};
 
 use engine_core::{FrameInfo, Scene};
 use engine_physics::PhysicsWorld;

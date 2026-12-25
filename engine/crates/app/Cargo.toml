@@ -13,3 +13,6 @@ engine-physics.workspace = true
 engine-render.workspace = true
 engine-assets.workspace = true
 engine-platform.workspace = true
+
+[dev-dependencies]
+engine-video.workspace = true

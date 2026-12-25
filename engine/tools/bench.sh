@@ -9,12 +9,9 @@ DIR=${TMPDIR:-/data/local/tmp}/modex-engine
 mkdir -p "$DIR"
 PKG="$DIR/download.bin"
 curl -L --fail --silent --show-error "$ENGINE_RELEASE_URL" -o "$PKG"
-if python3 -c 'import sys; raise SystemExit(0 if open(sys.argv[1],"rb").read(2)==b"PK" else 1)' "$PKG" 2>/dev/null; then
-  if command -v unzip >/dev/null 2>&1; then
-    unzip -o "$PKG" -d "$DIR"
-  else
-    python3 -c 'import sys,zipfile; zipfile.ZipFile(sys.argv[1]).extractall(sys.argv[2])' "$PKG" "$DIR"
-  fi
+command -v unzip >/dev/null 2>&1 || { echo "unzip is required" >&2; exit 1; }
+if unzip -tq "$PKG" >/dev/null 2>&1; then
+  unzip -o "$PKG" -d "$DIR"
   BIN="$DIR/physics_bench"
 else
   BIN="$DIR/physics_bench"

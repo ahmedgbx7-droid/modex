@@ -2,14 +2,14 @@
 
 A dependency-free Rust foundation for Android/OpenGL ES. The workspace has four crates: `core`, `physics`, `render`, and `app`. Physics uses a fixed timestep and shares `Vec3`/`Quat`/`Transform` with rendering. `Engine::tick` advances physics and copies body transforms into scene objects before submission.
 
-`app` exposes a real ffmpeg stdin pipe through `FfmpegCapture::start`, and `cargo run -p engine-app --example render_video` renders offscreen with `GlesRenderer` and pipes the frames to ffmpeg. Arguments are `shop` or `cow`, an output path, then optional width and height (`render_video shop shop.mp4`).
+`engine-video` writes H.264 (intra only) in MP4 with no external libraries. `render-scene file.scene out.png` renders a still, and `render-scene file.scene out.mp4` animates its keyframes. `cargo run -p engine-app --example render_video` renders offscreen with `GlesRenderer` and encodes through the same crate (`render_video shop shop.mp4`).
 
 Phone helpers (no Rust toolchain on the device):
 
 - `ENGINE_RELEASE_URL=<engine-armv7-bin.zip> sh engine/tools/render.sh shop shop.mp4`
 - `ENGINE_RELEASE_URL=<engine-armv7-bin.zip> sh engine/tools/bench.sh`
 
-`ENGINE_RELEASE_URL` may also be a raw ELF. `render.sh` needs `curl` and `ffmpeg` and does not save intermediate frames. `bench.sh` runs `physics_bench` and prints ms/step.
+`ENGINE_RELEASE_URL` may also be a raw ELF. `render.sh` needs `curl` and `unzip` and does not save intermediate frames. `bench.sh` runs `physics_bench` and prints ms/step.
 
 CI runs workspace tests and an ARMv7 Android build with the NDK linker. Artifact `engine-armv7` is the debug `.so` libraries. Artifact `engine-armv7-bin` is a zip of release executables `render_video` and `physics_bench` (`armv7-linux-androideabi`).
 
@@ -29,4 +29,4 @@ At 1000 bodies a step is under a 30 fps frame (33 ms) and over a 60 fps frame (1
 
 ## Verification status
 
-Commit `94ddb1b` on `engine`: GitHub Actions run 51462807665 finished green (workspace tests, debug armv7 libraries, release `render_video` and `physics_bench`). The physics bench numbers above were measured on the phone. ffmpeg video and a real GLES frame have not been checked in this change.
+Commit `94ddb1b` on `engine`: GitHub Actions run 51462807665 finished green (workspace tests, debug armv7 libraries, release `render_video` and `physics_bench`). The physics bench numbers above were measured on the phone. Video and a real GLES frame have not been checked in this change.
