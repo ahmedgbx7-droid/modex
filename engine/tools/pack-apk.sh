@@ -3,7 +3,7 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SO="${1:?usage: pack-apk.sh path/to/libengine_app.so [out.apk]}"
-OUT="${2:-$ROOT/target/modex-engine.apk}"
+OUT="${2:-$ROOT/target/forplit.apk}"
 SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
 if [[ -z "$SDK" ]]; then
   echo "ANDROID_SDK_ROOT or ANDROID_HOME required" >&2
@@ -33,7 +33,7 @@ cp "$ROOT/android/src/main/AndroidManifest.xml" "$WORK/AndroidManifest.xml"
 KEYSTORE="$WORK/debug.keystore"
 keytool -genkeypair -keystore "$KEYSTORE" -storepass android -keypass android \
   -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 \
-  -dname "CN=Modex,O=Modex,C=US"
+  -dname "CN=Forplit,O=Forplit,C=US"
 mkdir -p "$(dirname "$OUT")"
 "$APKSIGNER" sign --ks "$KEYSTORE" --ks-pass pass:android --key-pass pass:android \
   --out "$OUT" "$WORK/aligned.apk"

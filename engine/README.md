@@ -1,4 +1,4 @@
-# Modex 3D engine
+# Forplit 3D engine
 
 A dependency-free Rust foundation for Android/OpenGL ES. The workspace has four crates: `core`, `physics`, `render`, and `app`. Physics uses a fixed timestep and shares `Vec3`/`Quat`/`Transform` with rendering. `Engine::tick` advances physics and copies body transforms into scene objects before submission.
 

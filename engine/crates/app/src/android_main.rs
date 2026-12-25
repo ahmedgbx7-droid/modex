@@ -102,7 +102,7 @@ fn logi(msg: &str) {
             return;
         }
         let f: extern "C" fn(c_int, *const c_char, *const c_char, ...) -> c_int = std::mem::transmute(sym);
-        let tag = b"Modex\0";
+        let tag = b"Forplit\0";
         let fmt = b"%s\0";
         let text = CString::new(msg.replace('%', "%%")).unwrap_or_else(|_| CString::new("log").unwrap());
         f(4, tag.as_ptr().cast(), fmt.as_ptr().cast(), text.as_ptr());

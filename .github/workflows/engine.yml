@@ -78,9 +78,9 @@ jobs:
             SO=$(find target/armv7-linux-androideabi/release -name 'libengine_app.so' | head -1)
           fi
           echo "Using SO=$SO"
-          tools/pack-apk.sh "$SO" target/modex-engine.apk
+          tools/pack-apk.sh "$SO" target/forplit.apk
       - uses: actions/upload-artifact@v4
         with:
-          name: modex-engine-apk
-          path: engine/target/modex-engine.apk
+          name: forplit-apk
+          path: engine/target/forplit.apk
           if-no-files-found: error

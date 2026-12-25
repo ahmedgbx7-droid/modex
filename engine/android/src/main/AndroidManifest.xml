@@ -5,10 +5,10 @@
     android:versionName="0.1.0">
     <uses-sdk android:minSdkVersion="21" android:targetSdkVersion="28" />
     <uses-feature android:glEsVersion="0x00030000" android:required="true" />
-    <application android:hasCode="false" android:label="Modex Engine" android:debuggable="true">
+    <application android:hasCode="false" android:label="Forplit" android:debuggable="true">
         <activity
             android:name="android.app.NativeActivity"
-            android:label="Modex Engine"
+            android:label="Forplit"
             android:exported="true"
             android:configChanges="orientation|keyboardHidden|screenSize"
             android:screenOrientation="landscape">
