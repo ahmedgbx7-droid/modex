@@ -49,7 +49,7 @@ impl Mesh {
                             return Err(fail("face index out of range"));
                         }
                         face.push(i as u32);
-                        match parts.next().filter(|t| !t.is_empty()) {
+                        match parts.next().filter(|t| !t.is_empty() && !coords.is_empty()) {
                             Some(t) => {
                                 let t: i64 = t.parse().map_err(|_| fail("bad texture index"))?;
                                 let t = if t < 0 { coords.len() as i64 + t } else { t - 1 };
