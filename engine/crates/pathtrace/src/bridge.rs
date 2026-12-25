@@ -11,7 +11,7 @@ pub fn from_scene(source: &engine_scene::Scene, time: f32) -> Result<(Scene, Cam
             Shading::Metal { roughness } => Surface::Metal { roughness },
             Shading::Glass { ior } => Surface::Dielectric { ior, priority: 1, absorb: Vec3::ZERO },
         };
-        b.material(Material { colour: m.colour, texture: None, surface });
+        b.material(Material { colour: m.colour, texture: m.texture.as_ref().map(|t| t.data.clone()), surface });
     }
     let mut camera = None;
     for (i, object) in source.objects.iter().enumerate() {
@@ -19,13 +19,18 @@ pub fn from_scene(source: &engine_scene::Scene, time: f32) -> Result<(Scene, Cam
         match &object.kind {
             Kind::Empty => {}
             Kind::Mesh { material, .. } => {
-                let Some(mut mesh) = object.mesh() else { continue };
+                let tile = source.materials[*material].texture.as_ref().map(|t| t.tile);
+                let mesh = if tile.is_some() { object.textured_mesh() } else { object.mesh() };
+                let Some(mut mesh) = mesh else { continue };
                 for v in &mut mesh.vertices {
                     let [x, y, z] = v.position;
                     let p = point(x, y, z);
                     let n = source.normal(i, time, Vec3::new(v.normal[0], v.normal[1], v.normal[2]));
                     v.position = [p.x, p.y, p.z];
                     v.normal = [n.x, n.y, n.z];
+                    if let Some([su, sv]) = tile {
+                        v.uv = [v.uv[0] * su, v.uv[1] * sv];
+                    }
                 }
                 b.add(&mesh, *material as u32, Vec3::ZERO);
             }
@@ -47,4 +52,22 @@ pub fn from_scene(source: &engine_scene::Scene, time: f32) -> Result<(Scene, Cam
         }
     }
     Ok((b.build(), camera.ok_or("the scene has no camera")?))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn textured_example_scene_shows_its_pattern() {
+        let text = include_str!("../../../examples/scenes/textures.scene");
+        let source = engine_scene::Scene::parse(text).unwrap();
+        let render = |source: &engine_scene::Scene| {
+            let (scene, camera) = super::from_scene(source, 0.0).unwrap();
+            scene.render(&camera, 48, 36, 16)
+        };
+        let textured = render(&source);
+        let mut plain = source.clone();
+        plain.materials.iter_mut().for_each(|m| m.texture = None);
+        let differ = textured.iter().zip(render(&plain)).filter(|(&a, b)| a.abs_diff(*b) > 12).count();
+        assert!(differ > textured.len() / 10, "{differ}");
+    }
 }

@@ -6,6 +6,9 @@
 //!   light NAME R G B        (1x1 panel facing local -Z, sized by scale)
 //!   camera NAME FOV APERTURE FOCUS      (looks along local -Z)
 //!   empty NAME
+//! An optional texture for a material defined earlier (multiplies its colour):
+//!   texture MATERIAL checker|wood|planks|grass|dirt|metal|gold [tile U V]
+//!   texture MATERIAL png PATH [tile U V]
 //! Editable shapes, which also take modifiers (applied in order):
 //!   mesh NAME MATERIAL cube HX HY HZ | obj PATH (relative to the scene file)
 //!   mirror x|y|z    array COUNT DX DY DZ    subdivide LEVELS
@@ -13,9 +16,10 @@
 //!   parent NAME (defined earlier)   at X Y Z   rot X Y Z (degrees)   scale X Y Z
 //!   key SECONDS at|rot|scale X Y Z
 use engine_assets::mesh::{lathe, rounded_box, sphere, torus, MeshData};
+use engine_assets::texture::{self, TextureData};
 use engine_core::{Quat, Vec3};
 use engine_model::{Axis, Mesh, Modifier};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Keeps a modifier stack from exhausting a phone's memory.
 const MAX_FACES: usize = 200_000;
@@ -32,6 +36,16 @@ pub struct Material {
     pub name: String,
     pub colour: Vec3,
     pub shading: Shading,
+    pub texture: Option<Texture>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Texture {
+    /// `checker`, a built-in name, or `png PATH`, as written in the file.
+    pub source: String,
+    /// Repeats across U and V.
+    pub tile: [f32; 2],
+    pub data: TextureData,
 }
 
 #[derive(Clone, Debug)]
@@ -115,6 +129,19 @@ impl Object {
             }
             _ => primitive.mesh(),
         })
+    }
+
+    /// Like `mesh`, but cube and obj shapes without UVs are unwrapped first.
+    pub fn textured_mesh(&self) -> Option<MeshData> {
+        let Kind::Mesh { primitive, .. } = &self.kind else { return None };
+        match primitive.editable() {
+            Some(mut base) if !base.has_uvs() => {
+                base.unwrap_uv(66.0, &[]);
+                let smooth = self.modifiers.iter().any(|m| matches!(m, Modifier::Subdivide { .. }));
+                Some(base.with_modifiers(&self.modifiers).to_mesh_data(smooth))
+            }
+            _ => self.mesh(),
+        }
     }
 
     /// A channel's value at `time`: linear between keys, held outside them.
@@ -213,7 +240,43 @@ impl Scene {
                     "glass" => Shading::Glass { ior: if w.len() > 6 { num(6)? } else { 1.5 } },
                     other => return Err(format!("unknown shading {other}")),
                 };
-                self.materials.push(Material { name: word(1)?.into(), colour: vec(3)?, shading });
+                self.materials.push(Material { name: word(1)?.into(), colour: vec(3)?, shading, texture: None });
+            }
+            "texture" => {
+                let name = word(1)?;
+                let index = self
+                    .materials
+                    .iter()
+                    .position(|m| m.name == name)
+                    .ok_or_else(|| format!("unknown material {name}"))?;
+                let kind = word(2)?;
+                let (source, data, next) = match kind {
+                    "png" => {
+                        let path = word(3)?;
+                        let bytes = std::fs::read(local_file(path, folder)?).map_err(|e| format!("{path}: {e}"))?;
+                        let data = engine_assets::png::decode(&bytes).map_err(|e| format!("{path}: {e}"))?;
+                        (format!("png {path}"), data, 4)
+                    }
+                    _ => {
+                        let data = match kind {
+                            "checker" => checker(),
+                            "wood" => texture::wood(256),
+                            "planks" => texture::planks(256),
+                            "grass" => texture::grass(256),
+                            "dirt" => texture::dirt(256),
+                            "metal" => texture::metal(256),
+                            "gold" => texture::gold(256),
+                            other => return Err(format!("unknown texture {other}")),
+                        };
+                        (kind.to_string(), data, 3)
+                    }
+                };
+                let tile = match w.get(next) {
+                    None => [1.0, 1.0],
+                    Some(&"tile") => [num(next + 1)?, num(next + 2)?],
+                    Some(other) => return Err(format!("unknown texture option {other}")),
+                };
+                self.materials[index].texture = Some(Texture { source, tile, data });
             }
             "mesh" => {
                 let name = word(2)?;
@@ -239,13 +302,7 @@ impl Scene {
                     "cube" => Primitive::Cube { half: vec(4)? },
                     "obj" => {
                         let path = word(4)?;
-                        let inside = Path::new(path)
-                            .components()
-                            .all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
-                        if !inside {
-                            return Err(format!("obj path {path} leaves the scene folder"));
-                        }
-                        let file = folder.ok_or("this scene cannot load files")?.join(path);
+                        let file = local_file(path, folder)?;
                         let source = std::fs::read_to_string(&file).map_err(|e| format!("{path}: {e}"))?;
                         Primitive::Obj { path: path.into(), mesh: Mesh::from_obj(&source)? }
                     }
@@ -361,6 +418,9 @@ impl Scene {
                 Shading::Glass { ior } => ("glass", format!(" {ior}")),
             };
             out += &format!("material {} {kind} {}{extra}\n", m.name, v(m.colour));
+            if let Some(t) = &m.texture {
+                out += &format!("texture {} {} tile {} {}\n", m.name, t.source, t.tile[0], t.tile[1]);
+            }
         }
         for o in &self.objects {
             let name = &o.name;
@@ -408,6 +468,30 @@ impl Scene {
     }
 }
 
+/// A file named by a scene, which must stay inside the scene's folder.
+fn local_file(path: &str, folder: Option<&Path>) -> Result<PathBuf, String> {
+    let inside = Path::new(path)
+        .components()
+        .all(|c| matches!(c, std::path::Component::Normal(_) | std::path::Component::CurDir));
+    if !inside {
+        return Err(format!("path {path} leaves the scene folder"));
+    }
+    Ok(folder.ok_or("this scene cannot load files")?.join(path))
+}
+
+/// Eight by eight light and dark squares.
+fn checker() -> TextureData {
+    let size = 64u32;
+    let mut rgba = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let c = if (x / 8 + y / 8) % 2 == 0 { 235 } else { 40 };
+            rgba.extend_from_slice(&[c, c, c, 255]);
+        }
+    }
+    TextureData { width: size, height: size, rgba }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -435,6 +519,19 @@ mod tests {
         assert_eq!(Scene::parse(&s.to_text()).unwrap().to_text(), s.to_text());
         assert!(Scene::parse("material m diffuse 1 1 1\nmesh c m cube 1 1 1\nsubdivide 30").is_err());
         assert!(Scene::parse("material m diffuse 1 1 1\nmesh c m obj ../x.obj").is_err());
+    }
+
+    #[test]
+    fn textures_parse_and_round_trip() {
+        let text = "material m diffuse 1 1 1\ntexture m checker tile 4 2\nmesh c m cube 1 1 1\n";
+        let s = Scene::parse(text).unwrap();
+        assert_eq!(s.materials[0].texture.as_ref().unwrap().tile, [4.0, 2.0]);
+        assert_eq!(Scene::parse(&s.to_text()).unwrap().to_text(), s.to_text());
+        let mesh = s.objects[0].textured_mesh().unwrap();
+        assert!(mesh.vertices.iter().any(|v| v.uv != [0.0, 0.0]));
+        assert!(Scene::parse("texture m checker").is_err());
+        assert!(Scene::parse("material m diffuse 1 1 1\ntexture m marble").is_err());
+        assert!(Scene::parse("material m diffuse 1 1 1\ntexture m png ../x.png").is_err());
     }
 
     #[test]
