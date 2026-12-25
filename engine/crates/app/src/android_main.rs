@@ -367,6 +367,7 @@ fn render_thread() {
             return;
         }
     };
+    editor.set_viewport(w as f32, h as f32);
     // Start where the scene's own camera stands: (0, 1.6, 4) looking slightly down.
     editor.camera.target = Vec3::new(0.0, 0.45, 0.0);
     editor.camera.pitch = 0.28;
@@ -397,7 +398,7 @@ fn render_thread() {
         let camera = Camera {
             position,
             forward: (editor.camera.target - position).normalized(),
-            fov_y_radians: 32.0_f32.to_radians(),
+            fov_y_radians: engine_editor::FOV_Y,
             near: 0.1,
             far: 100.0,
         };
