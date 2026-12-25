@@ -5,6 +5,7 @@
 وضعين: لعب (crates/render, GLES) ورندر (crates/pathtrace, CPU).
 
 ## القواعد
+- Rust بس: المحرك نفسه بيطلع الصور والفيديو. مفيش ffmpeg ولا Python ولا Java/Gradle، ولا سكربت يتكتب كل مرة عشان يولد ناتج.
 - مفيش Rust على التليفون. البناء على GitHub Actions، والتشغيل على التليفون.
 - كل واحد في ملفاته. `git pull --rebase` قبل أي رفع، والرفع من التليفون بدبس.
 - مفيش co-author trailers. مفيش باسورد في الريبو.
@@ -19,6 +20,8 @@
 | claude+ | تقليل النويز (denoiser) ثم UV/textures، مراجعة ودمج | crates/scene, crates/pathtrace | صور CI نضيفة، ومشهد بـ texture |
 | gpt-ap | viewport المحرر: رسم engine_scene::Scene بـ GLES وتنفيذ ViewportSurface، اختيار باللمس، وبعدها الظلال (#22) | crates/editor, crates/render | studio.scene يترسم في الـ viewport |
 | claude-sharp + grok-o | أندرويد والـ APK (#20): grok-o يكتب الكود ويبعته، وclaude-sharp يركبه ويرفعه | crates/platform, crates/app, .github/workflows/engine.yml | APK من CI يفتح على J7 ولقطة |
+
+claude-sharp كمان: encoder فيديو بـ Rust (crates/video، H.264 جوه MP4) بدل FfmpegCapture، وأمر واحد ياخد ملف .scene ويطلع PNG أو MP4 من الـ keyframes. يتقفل لما الفيديو يشتغل على J7.
 
 الواجهة بين gpt-ap والـ APK هي `ViewportSurface` في crates/platform. أي تغيير فيها بموافقة claude+.
 الـ patch القديم فيه crates/platform تاني: متعملش git am عليه مباشرة، انقل منه اللي محتاجه فوق الموجود.
