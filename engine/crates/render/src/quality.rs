@@ -2,6 +2,8 @@
 //!
 //! The renderer keeps these values backend-neutral so the Android GLES backend
 //! and the video path can select the same quality policy.
+//!
+//! Default is Medium, tuned for Mali-T830 (Galaxy J7 Prime 2).
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum QualityPreset {
