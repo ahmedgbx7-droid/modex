@@ -428,7 +428,9 @@ fn mark_dropped() {
 #[no_mangle]
 pub unsafe extern "C" fn ANativeActivity_onCreate(activity: *mut ANativeActivity, _: *mut c_void, _: usize) {
     logi("ANativeActivity_onCreate");
-    let cbs = Box::new(ANativeActivityCallbacks {
+    // Android owns this struct and calls through its own copy of the address,
+    // so fill it in place: replacing the pointer means no callback ever runs.
+    *(*activity).callbacks = ANativeActivityCallbacks {
         onStart: Some(on_start),
         onResume: Some(on_resume),
         onSaveInstanceState: None,
@@ -445,8 +447,7 @@ pub unsafe extern "C" fn ANativeActivity_onCreate(activity: *mut ANativeActivity
         onContentRectChanged: Some(on_content),
         onConfigurationChanged: Some(on_config),
         onLowMemory: Some(on_lowmem),
-    });
-    (*activity).callbacks = Box::into_raw(cbs);
+    };
     let path = if (*activity).internalDataPath.is_null() {
         String::new()
     } else {
