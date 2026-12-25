@@ -29,3 +29,34 @@ pub trait ViewportSurface {
     fn draw(&mut self) -> Result<(), String>;
     fn touch(&mut self, event: TouchEvent);
 }
+
+#[cfg(target_os = "android")]
+mod android;
+#[cfg(target_os = "android")]
+pub use android::*;
+
+/// Demo surface used until the real editor viewport is ready.
+/// Tracks frames and last touch; GLES clear lives in the app layer.
+#[derive(Default)]
+pub struct DemoViewport {
+    pub width: u32,
+    pub height: u32,
+    pub frames: u64,
+    pub last_touch: Option<TouchEvent>,
+}
+
+impl ViewportSurface for DemoViewport {
+    fn resize(&mut self, width: u32, height: u32) {
+        self.width = width;
+        self.height = height;
+    }
+
+    fn draw(&mut self) -> Result<(), String> {
+        self.frames = self.frames.wrapping_add(1);
+        Ok(())
+    }
+
+    fn touch(&mut self, event: TouchEvent) {
+        self.last_touch = Some(event);
+    }
+}

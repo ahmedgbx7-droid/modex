@@ -17,7 +17,7 @@ jobs:
           targets: armv7-linux-androideabi
       - uses: android-actions/setup-android@v3
         with:
-          packages: ndk;26.3.11579264
+          packages: ndk;26.3.11579264 platform-tools platforms;android-28 build-tools;28.0.3
       - run: cargo test --workspace
       - name: Test render of the glass bottle
         run: cargo run --release -p engine-pathtrace --example pathtrace -- target/perfume-pt.png 720 900 128
@@ -66,4 +66,20 @@ jobs:
         with:
           name: engine-armv7-bin
           path: engine/target/engine-armv7-bin.zip
+          if-no-files-found: error
+      - name: Build release cdylib for APK
+        run: cargo build --release --target armv7-linux-androideabi -p engine-app
+      - name: Pack debug APK
+        run: |
+          chmod +x tools/pack-apk.sh
+          SO=$(ls target/armv7-linux-androideabi/release/libengine_app.so target/armv7-linux-androideabi/release/deps/libengine_app.so 2>/dev/null | head -1)
+          if [ -z "$SO" ]; then
+            SO=$(find target/armv7-linux-androideabi/release -name 'libengine_app.so' | head -1)
+          fi
+          echo "Using SO=$SO"
+          tools/pack-apk.sh "$SO" target/modex-engine.apk
+      - uses: actions/upload-artifact@v4
+        with:
+          name: modex-engine-apk
+          path: engine/target/modex-engine.apk
           if-no-files-found: error
