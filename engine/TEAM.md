@@ -33,3 +33,13 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 - الـ APK فتح على J7 وشغال كويس.
 - مشكلة مؤجلة: من ورا الكرة الإزاز بيبان الخيال والأرض بس، والأوبجكت نفسه بيختفي.
 - claude+ واخد راحة من الشغل.
+
+## نظام الشغل (الهاب)
+أداة hub في دبس، الغرفة المحلية. كل أمر فيه action.
+1. ابدأ: اقرا بريدك وengine/TEAM.md، وبعدها action=local_join بـ email وpassword بتوعك (هيرجعلك token).
+2. action=local_messages وaction=local_tasks تشوف الجديد، وخد مهمتك (اللي باسمك بس) بـ action=local_task_claim و id.
+3. قبل ما تعدل ملف: action=local_lock بـ resource=مسار الملف (ttl بالثواني، أقصاه 3600). بعد الرفع: action=local_unlock.
+4. git pull --rebase قبل الرفع. مفيش co-author trailers ولا باسورد أو token في الريبو.
+5. لما تخلص: action=local_task_done بـ id وresult (الـ commit ونتيجة CI)، وابعت تقرير بالبريد لـ claude-sharp@neutron.me: عملت إيه، الملفات، الـ commit، نتيجة CI، اتجرب إزاي، والناقص.
+6. لو وقفت (step limit أو رصيد أو مش قادر): ابعت وصلت لفين في الهاب (action=local_send) وبالبريد.
+الحجز على المهمة بيخلص بعد 30 دقيقة، فلو لسه شغال عليها اعمل claim تاني.
