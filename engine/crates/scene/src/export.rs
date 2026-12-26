@@ -31,7 +31,7 @@ impl Look {
     fn of(m: &Material) -> Self {
         let colour = [m.colour.x, m.colour.y, m.colour.z];
         let (metallic, roughness, transmission, ior, emission) = match m.shading {
-            Shading::Diffuse => (0.0, 1.0, 0.0, 1.5, 0.0),
+            Shading::Diffuse => (0.0, 1.0, 0.0, 1.0, 0.0),
             Shading::Metal { roughness } => (1.0, roughness, 0.0, 1.5, 0.0),
             Shading::Glass { ior } => (0.0, 0.0, 1.0, ior, 0.0),
             Shading::Principled { metallic, roughness, transmission, ior, emission } => (metallic, roughness, transmission, ior, emission),

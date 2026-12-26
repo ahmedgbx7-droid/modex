@@ -25,12 +25,18 @@ pub fn from_model(model: &Model, aspect: f32) -> (Scene, Camera) {
         } else {
             (Vec3::new(part.albedo[0], part.albedo[1], part.albedo[2]), 0.0)
         };
-        let surface = Surface::Principled {
-            metallic: part.metallic,
-            roughness: part.roughness,
-            transmission: part.transmission,
-            ior: part.ior,
-            emission,
+        // No highlight at all (index 1, fully rough) is a plain diffuse surface.
+        let matte = !glows && part.ior <= 1.0 && part.roughness >= 1.0 && part.metallic <= 0.0 && part.transmission <= 0.0;
+        let surface = if matte {
+            Surface::Diffuse
+        } else {
+            Surface::Principled {
+                metallic: part.metallic,
+                roughness: part.roughness,
+                transmission: part.transmission,
+                ior: part.ior,
+                emission,
+            }
         };
         let texture = if glows { None } else { part.texture.clone() };
         let material = b.material(Material { colour, texture, surface });
