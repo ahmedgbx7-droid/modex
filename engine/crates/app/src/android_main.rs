@@ -394,6 +394,7 @@ fn render_thread() {
         if queue != 0 {
             pump_input(android, queue as *mut c_void, &mut editor);
             renderer.sync_editable_scene(&editor.scene, &mut scene, editor.selected);
+            renderer.overlay = editor.toolbar();
         }
         let position = editor.camera.position();
         let camera = Camera {

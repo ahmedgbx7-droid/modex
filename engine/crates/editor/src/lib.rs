@@ -13,6 +13,18 @@ pub const FOV_Y: f32 = 32.0 * core::f32::consts::PI / 180.0;
 /// A finger that travels further than this many pixels is a drag, not a tap.
 const TAP_SLOP: f32 = 12.0;
 
+/// What dragging the selected object does.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub enum Tool {
+    #[default]
+    Move,
+    Rotate,
+    Scale,
+}
+
+/// A filled rectangle in screen pixels (x, y, width, height; y down) and its colour.
+pub type Rect = ([i32; 4], [f32; 3]);
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct OrbitCamera {
     pub target: Vec3,
@@ -71,12 +83,13 @@ pub struct Editor {
     pub selected: Option<usize>,
     pub dirty: bool,
     viewport: (f32, f32),
+    pub tool: Tool,
     slots: [Option<TouchSlot>; 2],
 }
 
 impl Editor {
     pub fn open(text: &str, folder: Option<&Path>) -> Result<Self, String> {
-        Ok(Self { scene: Scene::parse_in(text, folder)?, camera: OrbitCamera::default(), selected: None, dirty: false, viewport: (0.0, 0.0), slots: [None, None] })
+        Ok(Self { scene: Scene::parse_in(text, folder)?, camera: OrbitCamera::default(), selected: None, dirty: false, viewport: (0.0, 0.0), tool: Tool::Move, slots: [None, None] })
     }
 
     pub fn save_text(&mut self) -> String {
@@ -122,6 +135,55 @@ impl Editor {
         best.map(|(_, index)| index)
     }
 
+    /// Side of a toolbar button; the three sit along the bottom left.
+    fn button_size(&self) -> f32 {
+        self.viewport.0.min(self.viewport.1) / 6.0
+    }
+
+    /// The tool whose button is under a screen point.
+    pub fn tool_at(&self, x: f32, y: f32) -> Option<Tool> {
+        let size = self.button_size();
+        if size <= 0.0 || x < 0.0 || y < self.viewport.1 - size {
+            return None;
+        }
+        [Tool::Move, Tool::Rotate, Tool::Scale].get((x / size) as usize).copied()
+    }
+
+    /// The toolbar as rectangles: a cross moves, a ring rotates, nested squares scale.
+    /// The active button is orange.
+    pub fn toolbar(&self) -> Vec<Rect> {
+        let size = self.button_size() as i32;
+        let top = self.viewport.1 as i32 - size;
+        let mut out = Vec::new();
+        for (i, tool) in [Tool::Move, Tool::Rotate, Tool::Scale].into_iter().enumerate() {
+            let left = i as i32 * size;
+            let back = if tool == self.tool { [1.0, 0.45, 0.05] } else { [0.16, 0.16, 0.18] };
+            // Icon coordinates are tenths of a button.
+            let mut rect = |x: i32, y: i32, w: i32, h: i32, colour: [f32; 3]| {
+                out.push(([left + x * size / 10, top + y * size / 10, w * size / 10, h * size / 10], colour));
+            };
+            let white = [0.95, 0.95, 0.95];
+            rect(0, 0, 10, 10, back);
+            match tool {
+                Tool::Move => {
+                    rect(2, 4, 6, 2, white);
+                    rect(4, 2, 2, 6, white);
+                }
+                Tool::Rotate => {
+                    rect(2, 2, 6, 6, white);
+                    rect(3, 3, 4, 4, back);
+                    rect(6, 4, 3, 2, back);
+                }
+                Tool::Scale => {
+                    rect(2, 2, 6, 6, white);
+                    rect(3, 3, 4, 4, back);
+                    rect(2, 5, 3, 3, white);
+                }
+            }
+        }
+        out
+    }
+
     pub fn select(&mut self, index: Option<usize>) -> bool {
         if let Some(i) = index {
             if i >= self.scene.objects.len() || matches!(self.scene.objects[i].kind, Kind::Camera { .. } | Kind::Light { .. }) {
@@ -162,7 +224,11 @@ impl Editor {
 
     pub fn touch(&mut self, event: TouchEvent) {
         match event {
-            TouchEvent::Down(point) => self.put(point),
+            // A finger on the toolbar only picks the tool.
+            TouchEvent::Down(point) => match self.tool_at(point.x, point.y) {
+                Some(tool) => self.tool = tool,
+                None => self.put(point),
+            },
             TouchEvent::Move(point) => {
                 if !self.slots.iter().flatten().any(|s| s.point.id == point.id) {
                     return;
@@ -216,7 +282,17 @@ impl Editor {
         match active.as_slice() {
             [one] if one.grab => {
                 if !one.tap {
-                    self.drag_selected(one.point.x - one.previous.x, one.point.y - one.previous.y);
+                    let (dx, dy) = (one.point.x - one.previous.x, one.point.y - one.previous.y);
+                    match self.tool {
+                        Tool::Move => self.drag_selected(dx, dy),
+                        Tool::Rotate => {
+                            self.rotate_selected(Vec3::new(dy * 0.5, dx * 0.5, 0.0));
+                        }
+                        Tool::Scale => {
+                            let factor = ((dx - dy) * 0.005).exp();
+                            self.scale_selected(Vec3::new(factor, factor, factor));
+                        }
+                    }
                 }
             }
             [one] => self.camera.orbit(one.point.x - one.previous.x, one.point.y - one.previous.y),
@@ -316,6 +392,31 @@ mod tests {
         editor.touch(TouchEvent::Up(TouchPoint { id: 1, x: 740.0, y: 360.0 }));
         assert_eq!(editor.camera, camera);
         assert!(editor.scene.objects[ball].position.x > before.x);
+        assert_eq!(editor.selected, Some(ball));
+    }
+
+    #[test]
+    fn toolbar_picks_the_tool_and_dragging_uses_it() {
+        let mut editor = Editor::open(STUDIO, None).unwrap();
+        editor.set_viewport(1280.0, 720.0);
+        assert!(editor.select_named("ball"));
+        let ball = editor.selected.unwrap();
+        editor.camera.target = editor.scene.point(ball, 0.0, Vec3::ZERO);
+        let camera = editor.camera;
+        let drag = |editor: &mut Editor| {
+            editor.touch(TouchEvent::Down(TouchPoint { id: 1, x: 640.0, y: 360.0 }));
+            editor.touch(TouchEvent::Move(TouchPoint { id: 1, x: 740.0, y: 360.0 }));
+            editor.touch(TouchEvent::Up(TouchPoint { id: 1, x: 740.0, y: 360.0 }));
+        };
+        for (x, tool) in [(180.0, Tool::Rotate), (300.0, Tool::Scale)] {
+            editor.touch(TouchEvent::Down(TouchPoint { id: 1, x, y: 700.0 }));
+            editor.touch(TouchEvent::Up(TouchPoint { id: 1, x, y: 700.0 }));
+            assert_eq!(editor.tool, tool);
+            drag(&mut editor);
+        }
+        let object = &editor.scene.objects[ball];
+        assert!(object.rotation.y > 0.0 && object.scale.x > 1.0);
+        assert_eq!(editor.camera, camera);
         assert_eq!(editor.selected, Some(ball));
     }
 
