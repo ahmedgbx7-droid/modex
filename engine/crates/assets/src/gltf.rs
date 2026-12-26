@@ -1,6 +1,7 @@
 //! Static glTF 2.0 loader: GLB or .gltf, node transforms baked into the
-//! vertices, PNG base colour textures. No skins, animation or sparse data.
+//! vertices, PNG and JPEG textures. No skins, animation or sparse data.
 
+use crate::jpeg;
 use crate::json::Json;
 use crate::mesh::{MeshData, Vertex};
 use crate::png;
@@ -122,10 +123,13 @@ pub(crate) fn resolve(uri: &str, dir: Option<&Path>) -> Result<Vec<u8>, String> 
 
 /// `None` for a format that cannot be decoded.
 pub(crate) fn image(bytes: &[u8]) -> Result<Option<TextureData>, String> {
-    if !bytes.starts_with(b"\x89PNG") {
+    let mut texture = if bytes.starts_with(b"\x89PNG") {
+        png::decode(bytes)?
+    } else if bytes.starts_with(&[0xff, 0xd8]) {
+        jpeg::decode(bytes)?
+    } else {
         return Ok(None);
-    }
-    let mut texture = png::decode(bytes)?;
+    };
     while texture.width > MAX_TEXTURE || texture.height > MAX_TEXTURE {
         texture = halve(&texture);
     }
@@ -200,12 +204,12 @@ impl Document<'_> {
     fn texture(&self, slot: &Json) -> Result<Option<TextureData>, String> {
         let Some(t) = slot.get("index").index() else { return Ok(None) };
         let Some(source) = self.json.get("textures").at(t).get("source").index() else { return Ok(None) };
-        let image = self.json.get("images").at(source);
+        let entry = self.json.get("images").at(source);
         let owned;
-        let bytes = if let Some(v) = image.get("bufferView").index() {
+        let bytes = if let Some(v) = entry.get("bufferView").index() {
             self.view(v)?.0
         } else {
-            owned = resolve(image.get("uri").text().ok_or("image without data")?, self.dir)?;
+            owned = resolve(entry.get("uri").text().ok_or("image without data")?, self.dir)?;
             &owned[..]
         };
         image(bytes)
