@@ -4,7 +4,30 @@ on:
   push:
     paths: ["engine/crates/render/**", ".github/workflows/engine-render.yml"]
 jobs:
-  cube:
+  mesa-image:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Mesa (llvmpipe)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq libegl1-mesa-dev mesa-utils libgl1-mesa-dev mesa-libgallium
+      - name: Render cube offscreen
+        run: |
+          cargo build --release -p engine-render --example cube
+          ENGINE_EGL_SURFACELESS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./target/release/examples/cube cube.ppm 640 360
+          test -s cube.ppm
+          head -c 16 cube.ppm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cube-mesa-ppm
+          path: engine/cube.ppm
+          if-no-files-found: error
+  armv7-build:
     runs-on: ubuntu-latest
     defaults:
       run:

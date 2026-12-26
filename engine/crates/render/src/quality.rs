@@ -59,8 +59,8 @@ pub struct PassTimings {
 }
 impl PassTimings {
     pub const fn total_us(self) -> u64 { self.shadow_us + self.opaque_us + self.resolve_us + self.readback_us }
-    pub const fn frame_ms(self) -> f32 { self.total_us() as f32 / 1000.0 }
-    pub const fn fps(self) -> f32 { let ms = self.frame_ms(); if ms > 0.0 { 1000.0 / ms } else { 0.0 } }
+    pub fn frame_ms(self) -> f32 { self.total_us() as f32 / 1000.0 }
+    pub fn fps(self) -> f32 { let ms = self.frame_ms(); if ms > 0.0 { 1000.0 / ms } else { 0.0 } }
 }
 
 #[cfg(test)]

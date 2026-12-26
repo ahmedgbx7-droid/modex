@@ -46,7 +46,20 @@ impl EglContext {
         let lib = Library::open(&["libEGL.so.1", "libEGL.so"]).map_err(EglError::Load)?;
         let api = Egl::load(&lib).map_err(EglError::Load)?;
         unsafe {
-            let display = (api.get_display)(null_mut());
+            // Headless CI (Mesa llvmpipe): ENGINE_EGL_SURFACELESS=1 uses the surfaceless platform.
+            // The symbol is optional so older Android EGL (API < 26) still uses eglGetDisplay.
+            let mut display = null_mut();
+            if std::env::var("ENGINE_EGL_SURFACELESS").is_ok() {
+                const EGL_PLATFORM_SURFACELESS_MESA: isize = 0x31DD;
+                type GetPlat = unsafe extern "C" fn(isize, P, *const isize) -> P;
+                if let Some(fp) = lib.symbol_optional("eglGetPlatformDisplay") {
+                    let get_platform: GetPlat = std::mem::transmute(fp);
+                    display = get_platform(EGL_PLATFORM_SURFACELESS_MESA, null_mut(), std::ptr::null());
+                }
+            }
+            if display.is_null() {
+                display = (api.get_display)(null_mut());
+            }
             if display.is_null() {
                 return Err(EglError::NoDisplay);
             }
