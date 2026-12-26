@@ -22,6 +22,16 @@ jobs:
           ENGINE_EGL_SURFACELESS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./target/release/examples/cube cube.ppm 640 360
           test -s cube.ppm
           head -c 16 cube.ppm
+      - name: Render a .scene file offscreen
+        run: |
+          cargo build --release -p engine-render --example scene
+          ENGINE_EGL_SURFACELESS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./target/release/examples/scene examples/scenes/perfume-table.scene scene.ppm 640 360
+          test -s scene.ppm
+      - uses: actions/upload-artifact@v4
+        with:
+          name: scene-mesa-ppm
+          path: engine/scene.ppm
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: cube-mesa-ppm
