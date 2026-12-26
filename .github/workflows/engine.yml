@@ -24,6 +24,7 @@ jobs:
       - run: cargo run --release -p engine-pathtrace --example pathtrace -- examples/scenes/studio.scene target/studio.png 960 720 128
       - run: cargo run --release -p engine-pathtrace --example pathtrace -- examples/scenes/modifiers.scene target/modifiers.png 960 720 128
       - run: cargo run --release -p engine-pathtrace --example pathtrace -- examples/scenes/textures.scene target/textures.png 960 720 128
+      - run: cargo run --release -p engine-pathtrace --example pathtrace -- examples/scenes/principled.scene target/principled.png 960 720 128
       - run: cargo run --release -p engine-model --example model_preview -- target/model.png 960 720 128
       - name: Animate the studio scene
         run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/studio.scene target/studio.mp4 --size 640x360 --spp 32
@@ -43,6 +44,7 @@ jobs:
             engine/target/studio.png
             engine/target/modifiers.png
             engine/target/textures.png
+            engine/target/principled.png
             engine/target/model.png
           if-no-files-found: error
       - name: Configure Android ARMv7 linker
@@ -69,20 +71,4 @@ jobs:
         with:
           name: engine-armv7-bin
           path: engine/target/engine-armv7-bin.zip
-          if-no-files-found: error
-      - name: Build release cdylib for APK
-        run: cargo build --release --target armv7-linux-androideabi -p engine-app
-      - name: Pack debug APK
-        run: |
-          chmod +x tools/pack-apk.sh
-          SO=$(ls target/armv7-linux-androideabi/release/libengine_app.so target/armv7-linux-androideabi/release/deps/libengine_app.so 2>/dev/null | head -1)
-          if [ -z "$SO" ]; then
-            SO=$(find target/armv7-linux-androideabi/release -name 'libengine_app.so' | head -1)
-          fi
-          echo "Using SO=$SO"
-          tools/pack-apk.sh "$SO" target/forplit.apk
-      - uses: actions/upload-artifact@v4
-        with:
-          name: forplit-apk
-          path: engine/target/forplit.apk
           if-no-files-found: error

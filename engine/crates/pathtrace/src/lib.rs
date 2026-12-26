@@ -15,6 +15,7 @@ use engine_core::{cross, Vec3};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Mutex;
 
+#[derive(Clone, Copy)]
 pub enum Surface {
     Diffuse,
     /// `roughness` 0 is a mirror.
@@ -22,6 +23,9 @@ pub enum Surface {
     /// Where volumes overlap the highest `priority` wins, so a liquid can
     /// sit inside a glass without a gap. `absorb` is per unit of distance.
     Dielectric { ior: f32, priority: u8, absorb: Vec3 },
+    /// Picks a metal, glass, coat or diffuse response per ray. `emission` scales
+    /// the colour into emitted light; `roughness` also frosts the glass.
+    Principled { metallic: f32, roughness: f32, transmission: f32, ior: f32, emission: f32 },
 }
 
 pub struct Material {
@@ -53,6 +57,10 @@ pub struct SceneBuilder {
     tris: Vec<Tri>,
     pub materials: Vec<Material>,
     pub lights: Vec<Light>,
+    /// Sky colours at the horizon and overhead.
+    pub world: Option<[Vec3; 2]>,
+    /// Unit direction towards the sun and its strength.
+    pub sun: Option<(Vec3, Vec3)>,
 }
 
 impl SceneBuilder {
@@ -82,7 +90,7 @@ impl SceneBuilder {
     }
 
     pub fn build(self) -> Scene {
-        Scene { bvh: Bvh::new(self.tris), materials: self.materials, lights: self.lights }
+        Scene { bvh: Bvh::new(self.tris), materials: self.materials, lights: self.lights, world: self.world, sun: self.sun }
     }
 }
 
@@ -90,6 +98,8 @@ pub struct Scene {
     bvh: Bvh,
     materials: Vec<Material>,
     lights: Vec<Light>,
+    world: Option<[Vec3; 2]>,
+    sun: Option<(Vec3, Vec3)>,
 }
 
 struct Rng(u64);
@@ -128,12 +138,6 @@ fn sample(t: &TextureData, u: f32, v: f32) -> Vec3 {
     Vec3::new(linear(t.rgba[i]), linear(t.rgba[i + 1]), linear(t.rgba[i + 2]))
 }
 
-/// Dim studio surroundings.
-fn sky(d: Vec3) -> Vec3 {
-    let k = (d.y * 0.5 + 0.5).clamp(0.0, 1.0);
-    Vec3::new(0.10, 0.09, 0.09) * (1.0 - k) + Vec3::new(0.30, 0.32, 0.36) * k
-}
-
 impl Light {
     fn hit(&self, o: Vec3, d: Vec3) -> Option<f32> {
         let n = cross(self.u, self.v);
@@ -154,12 +158,24 @@ impl Scene {
         self.bvh.len()
     }
 
+    /// The surroundings: the scene's world, or a dim studio.
+    fn sky(&self, d: Vec3) -> Vec3 {
+        let k = (d.y * 0.5 + 0.5).clamp(0.0, 1.0);
+        let [low, high] = self.world.unwrap_or([Vec3::new(0.10, 0.09, 0.09), Vec3::new(0.30, 0.32, 0.36)]);
+        low * (1.0 - k) + high * k
+    }
+
     /// How much of a light reaches `p`; glass only dims it.
     fn visibility(&self, mut p: Vec3, d: Vec3, mut far: f32) -> f32 {
         let mut through = 1.0;
         for _ in 0..16 {
             let Some((t, _, _, tri)) = self.bvh.hit(p, d, far) else { return through };
-            if !matches!(self.materials[tri.material as usize].surface, Surface::Dielectric { .. }) {
+            let glass = match self.materials[tri.material as usize].surface {
+                Surface::Dielectric { .. } => true,
+                Surface::Principled { metallic, transmission, .. } => metallic < 0.5 && transmission > 0.5,
+                _ => false,
+            };
+            if !glass {
                 return 0.0;
             }
             through *= 0.9;
@@ -187,6 +203,14 @@ impl Scene {
             let weight = cos * cos_light * area / (distance * distance * std::f32::consts::PI);
             sum += l.emission * (weight * self.visibility(p, d, distance - 1e-3));
         }
+        if let Some((direction, strength)) = self.sun {
+            // A little spread softens the shadow edge.
+            let d = (direction + rng.unit() * 0.01).normalized();
+            let cos = d.dot(n);
+            if cos > 0.0 {
+                sum += strength * (cos * self.visibility(p, d, f32::MAX));
+            }
+        }
         sum
     }
 
@@ -201,6 +225,7 @@ impl Scene {
         let mut sampled = false;
         let dielectric = |m: u32| match self.materials[m as usize].surface {
             Surface::Dielectric { ior, priority, absorb } => (priority, ior, absorb),
+            Surface::Principled { ior, .. } => (1, ior, Vec3::ZERO),
             _ => (0, 1.0, Vec3::ZERO),
         };
         let top = |list: &[u32]| {
@@ -230,7 +255,7 @@ impl Scene {
                 break;
             }
             let Some((t, u, v, tri)) = hit else {
-                light += mul(through, sky(d));
+                light += mul(through, self.sky(d));
                 break;
             };
             let w = 1.0 - u - v;
@@ -253,7 +278,32 @@ impl Scene {
                 let uv = [0, 1].map(|i| tri.uv[0][i] * w + tri.uv[1][i] * u + tri.uv[2][i] * v);
                 colour = mul(colour, sample(texture, uv[0], uv[1]));
             }
-            match material.surface {
+            let mut surface = material.surface;
+            let mut frost = 0.0;
+            if let Surface::Principled { metallic, roughness, transmission, ior, emission } = surface {
+                light += mul(through, colour * emission);
+                // A ray already inside this volume must leave through glass.
+                let within = inside[..depth].contains(&tri.material);
+                surface = if !within && rng.next() < metallic {
+                    Surface::Metal { roughness }
+                } else if within || rng.next() < transmission {
+                    frost = roughness * roughness;
+                    Surface::Dielectric { ior, priority: 1, absorb: Vec3::ZERO }
+                } else {
+                    let r0 = ((ior - 1.0) / (ior + 1.0)).powi(2);
+                    let cos = (-d.dot(shading)).clamp(0.0, 1.0);
+                    if rng.next() < r0 + (1.0 - r0) * (1.0 - cos).powi(5) {
+                        // The clear coat reflects without tint.
+                        colour = Vec3::new(1.0, 1.0, 1.0);
+                        Surface::Metal { roughness }
+                    } else {
+                        Surface::Diffuse
+                    }
+                };
+            }
+            match surface {
+                // Resolved to one of the others above.
+                Surface::Principled { .. } => break,
                 Surface::Diffuse => {
                     o = p + normal * 2e-4;
                     through = mul(through, colour);
@@ -310,6 +360,9 @@ impl Scene {
                         through = mul(through, colour);
                         inside = after;
                         depth = count;
+                    }
+                    if frost > 0.0 {
+                        d = (d + rng.unit() * frost).normalized();
                     }
                 }
             }
@@ -444,6 +497,21 @@ mod tests {
         let noisy = error(scene.image(&camera(), 48, 48, 8, false));
         let clean = error(scene.image(&camera(), 48, 48, 8, true));
         assert!(clean < noisy * 0.7, "{clean} vs {noisy}");
+    }
+
+    #[test]
+    fn emission_world_and_sun_light_the_scene() {
+        let centre = |scene: &Scene| scene.render(&camera(), 9, 9, 32)[(4 * 9 + 4) * 3];
+        let principled = |emission| Surface::Principled { metallic: 0.0, roughness: 0.5, transmission: 0.0, ior: 1.5, emission };
+        let grey = Vec3::new(0.5, 0.5, 0.5);
+        let dark = centre(&ball(principled(0.0), grey));
+        assert!(centre(&ball(principled(4.0), grey)) > dark + 60);
+        let mut sunny = ball(principled(0.0), grey);
+        sunny.sun = Some((Vec3::new(0.0, 0.0, 1.0), Vec3::new(3.0, 3.0, 3.0)));
+        assert!(centre(&sunny) > dark + 60);
+        let mut black = ball(Surface::Diffuse, grey);
+        black.world = Some([Vec3::ZERO, Vec3::ZERO]);
+        assert!(centre(&black) < 5);
     }
 
     #[test]

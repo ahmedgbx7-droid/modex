@@ -10,9 +10,14 @@ pub fn from_scene(source: &engine_scene::Scene, time: f32) -> Result<(Scene, Cam
             Shading::Diffuse => Surface::Diffuse,
             Shading::Metal { roughness } => Surface::Metal { roughness },
             Shading::Glass { ior } => Surface::Dielectric { ior, priority: 1, absorb: Vec3::ZERO },
+            Shading::Principled { metallic, roughness, transmission, ior, emission } => {
+                Surface::Principled { metallic, roughness, transmission, ior, emission }
+            }
         };
         b.material(Material { colour: m.colour, texture: m.texture.as_ref().map(|t| t.data.clone()), surface });
     }
+    b.world = source.world;
+    b.sun = source.sun.map(|(direction, strength)| (direction.normalized(), strength));
     let mut camera = None;
     for (i, object) in source.objects.iter().enumerate() {
         let point = |x, y, z| source.point(i, time, Vec3::new(x, y, z));

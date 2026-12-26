@@ -2,6 +2,9 @@
 //!
 //! Text format, one statement per line, `#` starts a comment:
 //!   material NAME diffuse|metal|glass R G B [roughness or ior]
+//!   material NAME principled R G B [metallic roughness transmission ior emission]
+//!   world R G B R G B       (sky colour at the horizon, then overhead)
+//!   sun X Y Z R G B         (direction towards the sun, then its strength)
 //!   mesh NAME MATERIAL box HX HY HZ BEVEL | sphere R | torus R TUBE | lathe R Y R Y ...
 //!   light NAME R G B        (1x1 panel facing local -Z, sized by scale)
 //!   camera NAME FOV APERTURE FOCUS      (looks along local -Z)
@@ -31,6 +34,8 @@ pub enum Shading {
     Diffuse,
     Metal { roughness: f32 },
     Glass { ior: f32 },
+    /// One surface for most materials, after Blender's Principled BSDF.
+    Principled { metallic: f32, roughness: f32, transmission: f32, ior: f32, emission: f32 },
 }
 
 #[derive(Clone, Debug)]
@@ -245,6 +250,10 @@ impl Object {
 pub struct Scene {
     pub materials: Vec<Material>,
     pub objects: Vec<Object>,
+    /// Sky colours at the horizon and overhead; `None` keeps the dim studio.
+    pub world: Option<[Vec3; 2]>,
+    /// Direction towards the sun and its strength.
+    pub sun: Option<(Vec3, Vec3)>,
 }
 
 impl Scene {
@@ -302,9 +311,27 @@ impl Scene {
                     "diffuse" => Shading::Diffuse,
                     "metal" => Shading::Metal { roughness: if w.len() > 6 { num(6)? } else { 0.2 } },
                     "glass" => Shading::Glass { ior: if w.len() > 6 { num(6)? } else { 1.5 } },
+                    "principled" => {
+                        let or = |i: usize, d: f32| if w.len() > i { num(i) } else { Ok(d) };
+                        Shading::Principled {
+                            metallic: or(6, 0.0)?.clamp(0.0, 1.0),
+                            roughness: or(7, 0.5)?.clamp(0.0, 1.0),
+                            transmission: or(8, 0.0)?.clamp(0.0, 1.0),
+                            ior: or(9, 1.5)?.max(1.0),
+                            emission: or(10, 0.0)?.max(0.0),
+                        }
+                    }
                     other => return Err(format!("unknown shading {other}")),
                 };
                 self.materials.push(Material { name: word(1)?.into(), colour: vec(3)?, shading, texture: None });
+            }
+            "world" => self.world = Some([vec(1)?, vec(4)?]),
+            "sun" => {
+                let direction = vec(1)?;
+                if direction.length() < 1e-6 {
+                    return Err("the sun needs a direction".into());
+                }
+                self.sun = Some((direction, vec(4)?));
             }
             "texture" => {
                 let name = word(1)?;
@@ -496,11 +523,20 @@ impl Scene {
     pub fn to_text(&self) -> String {
         let v = |v: Vec3| format!("{} {} {}", v.x, v.y, v.z);
         let mut out = String::new();
+        if let Some([horizon, zenith]) = self.world {
+            out += &format!("world {} {}\n", v(horizon), v(zenith));
+        }
+        if let Some((direction, strength)) = self.sun {
+            out += &format!("sun {} {}\n", v(direction), v(strength));
+        }
         for m in &self.materials {
             let (kind, extra) = match m.shading {
                 Shading::Diffuse => ("diffuse", String::new()),
                 Shading::Metal { roughness } => ("metal", format!(" {roughness}")),
                 Shading::Glass { ior } => ("glass", format!(" {ior}")),
+                Shading::Principled { metallic, roughness, transmission, ior, emission } => {
+                    ("principled", format!(" {metallic} {roughness} {transmission} {ior} {emission}"))
+                }
             };
             out += &format!("material {} {kind} {}{extra}\n", m.name, v(m.colour));
             if let Some(t) = &m.texture {
@@ -681,5 +717,16 @@ mod tests {
     #[test]
     fn errors_name_the_line() {
         assert!(Scene::parse("empty a\nmesh b nope sphere 1").unwrap_err().starts_with("line 2"));
+    }
+
+    #[test]
+    fn principled_world_and_sun_survive_a_round_trip() {
+        let text = "world 1 0 0 0 0 1\nsun 0 1 0 2 2 2\nmaterial p principled 1 1 1 0.5 0.2 0.1 1.4 3\n";
+        let scene = Scene::parse(&Scene::parse(text).unwrap().to_text()).unwrap();
+        assert_eq!(scene.world.unwrap()[1], Vec3::new(0.0, 0.0, 1.0));
+        assert!(scene.sun.is_some());
+        let expected = Shading::Principled { metallic: 0.5, roughness: 0.2, transmission: 0.1, ior: 1.4, emission: 3.0 };
+        assert_eq!(scene.materials[0].shading, expected);
+        assert!(Scene::parse("sun 0 0 0 1 1 1").is_err());
     }
 }

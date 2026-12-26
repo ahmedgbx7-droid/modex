@@ -14,6 +14,14 @@ fn gpu_material(source: &engine_scene::Material) -> Material {
     match source.shading {
         Shading::Diffuse => {}
         Shading::Metal { roughness } => { gpu.metallic = 1.0; gpu.roughness = roughness; }
+        Shading::Principled { metallic, roughness, transmission, .. } => {
+            if transmission > 0.5 {
+                gpu = Material::glass(colour.x, colour.y, colour.z, 0.75);
+            } else {
+                gpu.metallic = metallic;
+                gpu.roughness = roughness;
+            }
+        }
         Shading::Glass { .. } => { gpu = Material::glass(colour.x, colour.y, colour.z, 0.75); }
     }
     gpu

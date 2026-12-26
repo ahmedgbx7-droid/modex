@@ -53,3 +53,6 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 | claude-sharp | التحريك بالسحب، واجهة الأزرار، الربط والمراجعة | crates/app |
 
 قاعدة: عدّل بس اللي محتاجه. متعيدش كتابة ملف، ولا تمسح اختبارات، ولا تضغط الكود في سطور طويلة.
+
+## قرار صاحبنا (2026-12-26): المحرك بس
+مفيش APK خالص: اتشال من الـ CI ومفيش شغل عليه. المهام اللي كانت بتتقفل بلقطة على J7 تتقفل بـ CI أخضر وصورة من الـ CI. الأولوية لقلب المحرك (scene, pathtrace, model, physics, video, render).
