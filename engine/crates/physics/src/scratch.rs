@@ -49,4 +49,6 @@ pub(crate) struct Scratch {
     pub rows: Vec<solver::Row>,
     pub kept: Vec<solver::Cached>,
     pub vel: Vec<solver::Velocity>,
+    /// Row ranges that share no dynamic body.
+    pub chunks: Vec<(usize, usize)>,
 }

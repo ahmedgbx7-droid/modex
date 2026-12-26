@@ -6,6 +6,7 @@ mod controller;
 pub mod demo;
 mod joints;
 mod math;
+mod pool;
 mod scratch;
 mod solver;
 pub use collision::{broadphase, collide, Contact, Shape};

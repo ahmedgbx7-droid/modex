@@ -1,8 +1,15 @@
 //! C3: sequential impulses with warm starting, and island sleeping.
 
+use crate::pool::pool;
 use crate::scratch::Scratch;
 use crate::{cross, Contact, Joint, RigidBody};
 use engine_core::Vec3;
+use std::sync::atomic::{AtomicUsize, Ordering};
+
+/// Below this many contacts, waking the workers costs more than it saves.
+const PARALLEL_ROWS: usize = 256;
+/// Small islands are grouped until a chunk has at least this many rows.
+const CHUNK_ROWS: usize = 64;
 
 /// Seconds a body must stay slow before its island may sleep.
 const SLEEP_TIME: f32 = 0.5;
@@ -102,6 +109,9 @@ fn store(vel: &[Velocity], bodies: &mut [RigidBody]) {
 }
 
 pub(crate) struct Row {
+    island: usize,
+    /// Position in contact order, kept within an island.
+    order: usize,
     a: usize,
     b: usize,
     point: Vec3,
@@ -121,21 +131,86 @@ pub(crate) struct Row {
 }
 
 /// Speed of `b` relative to `a` along direction `k`.
+///
+/// # Safety
+/// `vel` must cover both bodies and no other thread may be writing to them.
 #[inline]
-fn speed_along(vel: &[Velocity], r: &Row, k: usize) -> f32 {
-    let (a, b) = (&vel[r.a], &vel[r.b]);
+unsafe fn speed_along(vel: *mut Velocity, r: &Row, k: usize) -> f32 {
+    let (a, b) = (*vel.add(r.a), *vel.add(r.b));
     r.dir[k].dot(b.linear - a.linear) + b.angular.dot(r.arm_b[k]) - a.angular.dot(r.arm_a[k])
 }
 
-/// Apply an impulse of size `j` along direction `k`. Static sides have zero mass terms.
+/// Apply an impulse of size `j` along direction `k`. A static side is never
+/// written, so islands on different threads may share it.
+///
+/// # Safety
+/// As for `speed_along`.
 #[inline]
-fn push(vel: &mut [Velocity], r: &Row, k: usize, j: f32) {
-    let a = &mut vel[r.a];
-    a.linear += r.dir[k] * (-j * r.inv_a);
-    a.angular += r.spin_a[k] * -j;
-    let b = &mut vel[r.b];
-    b.linear += r.dir[k] * (j * r.inv_b);
-    b.angular += r.spin_b[k] * j;
+unsafe fn push(vel: *mut Velocity, r: &Row, k: usize, j: f32) {
+    if r.inv_a != 0.0 {
+        let a = &mut *vel.add(r.a);
+        a.linear += r.dir[k] * (-j * r.inv_a);
+        a.angular += r.spin_a[k] * -j;
+    }
+    if r.inv_b != 0.0 {
+        let b = &mut *vel.add(r.b);
+        b.linear += r.dir[k] * (j * r.inv_b);
+        b.angular += r.spin_b[k] * j;
+    }
+}
+
+/// One pass of sequential impulses over `rows`.
+///
+/// # Safety
+/// As for `speed_along`, for every row.
+unsafe fn iterate(vel: *mut Velocity, rows: &mut [Row]) {
+    for r in rows {
+        for k in [1, 2, 0] {
+            let speed = speed_along(vel, r, k);
+            let target = if k == 0 { r.target } else { 0.0 };
+            let mut total = r.impulse[k] + (target - speed) * r.mass[k];
+            total = if k == 0 {
+                total.max(0.0)
+            } else {
+                let limit = r.friction * r.impulse[0];
+                total.clamp(-limit, limit)
+            };
+            let delta = total - r.impulse[k];
+            r.impulse[k] = total;
+            push(vel, r, k, delta);
+        }
+    }
+}
+
+/// Cut rows sorted by island into ranges that end on island boundaries.
+fn split(rows: &[Row], chunks: &mut Vec<(usize, usize)>) {
+    chunks.clear();
+    let mut start = 0;
+    for end in 1..=rows.len() {
+        if end == rows.len() || (end - start >= CHUNK_ROWS && rows[end].island != rows[end - 1].island) {
+            chunks.push((start, end));
+            start = end;
+        }
+    }
+}
+
+/// Solve each chunk on whichever thread is free. False if it was not done.
+fn solve_parallel(vel: &mut [Velocity], rows: &mut [Row], chunks: &[(usize, usize)], iterations: u32) -> bool {
+    let next = AtomicUsize::new(0);
+    // Addresses, because raw pointers cannot be shared between threads.
+    let (vel, rows) = (vel.as_mut_ptr() as usize, rows.as_mut_ptr() as usize);
+    pool().try_run(&|| {
+        while let Some(&(start, end)) = chunks.get(next.fetch_add(1, Ordering::Relaxed)) {
+            // SAFETY: each chunk is taken once, its rows are its own, and no
+            // two chunks contain the same dynamic body.
+            unsafe {
+                let part = std::slice::from_raw_parts_mut((rows as *mut Row).add(start), end - start);
+                for _ in 0..iterations {
+                    iterate(vel as *mut Velocity, part);
+                }
+            }
+        }
+    })
 }
 
 pub(crate) fn solve(
@@ -147,7 +222,7 @@ pub(crate) fn solve(
     iterations: u32,
 ) {
     let active = |b: &RigidBody| !b.is_static() && !b.asleep;
-    let Scratch { contacts, rows, kept, vel, .. } = scratch;
+    let Scratch { contacts, rows, kept, vel, parent, chunks, .. } = scratch;
     load(vel, bodies);
     rows.clear();
     kept.clear();
@@ -184,6 +259,8 @@ pub(crate) fn solve(
             [o.normal, o.friction.dot(dir[1]), o.friction.dot(dir[2])]
         });
         let mut row = Row {
+            island: root(parent, if a.is_static() { c.b } else { c.a }),
+            order: rows.len(),
             a: c.a,
             b: c.b,
             point: c.point,
@@ -199,7 +276,8 @@ pub(crate) fn solve(
             target: BETA / dt * (c.depth - SLOP).max(0.0),
             friction: (a.friction * b.friction).max(0.0).sqrt(),
         };
-        let speed = speed_along(vel, &row, 0);
+        // SAFETY: `vel` covers every body and only this thread is running.
+        let speed = unsafe { speed_along(vel.as_mut_ptr(), &row, 0) };
         if speed < -BOUNCE_SPEED {
             row.target = row.target.max(-speed * a.restitution.max(b.restitution));
         }
@@ -208,33 +286,30 @@ pub(crate) fn solve(
     // Warm start only after every bounce speed has been measured.
     for r in rows.iter() {
         for k in 0..3 {
-            push(vel, r, k, r.impulse[k]);
+            // SAFETY: as above.
+            unsafe { push(vel.as_mut_ptr(), r, k, r.impulse[k]) };
         }
     }
-    for _ in 0..iterations {
-        // Joints work on the bodies, so hand the velocities over and back.
-        if !joints.is_empty() {
-            store(vel, bodies);
-            for joint in joints {
-                joint.solve(bodies, dt);
+    // Islands do not affect each other, so grouping their rows changes no result.
+    rows.sort_unstable_by_key(|r| (r.island, r.order));
+    split(rows, chunks);
+    // Joints are not part of the islands' rows, so they keep the solve serial.
+    let done = joints.is_empty()
+        && rows.len() >= PARALLEL_ROWS
+        && chunks.len() > 1
+        && solve_parallel(vel, rows, chunks, iterations);
+    if !done {
+        for _ in 0..iterations {
+            // Joints work on the bodies, so hand the velocities over and back.
+            if !joints.is_empty() {
+                store(vel, bodies);
+                for joint in joints {
+                    joint.solve(bodies, dt);
+                }
+                load(vel, bodies);
             }
-            load(vel, bodies);
-        }
-        for r in rows.iter_mut() {
-            for k in [1, 2, 0] {
-                let speed = speed_along(vel, r, k);
-                let target = if k == 0 { r.target } else { 0.0 };
-                let mut total = r.impulse[k] + (target - speed) * r.mass[k];
-                total = if k == 0 {
-                    total.max(0.0)
-                } else {
-                    let limit = r.friction * r.impulse[0];
-                    total.clamp(-limit, limit)
-                };
-                let delta = total - r.impulse[k];
-                r.impulse[k] = total;
-                push(vel, r, k, delta);
-            }
+            // SAFETY: `vel` covers every body and only this thread is running.
+            unsafe { iterate(vel.as_mut_ptr(), rows) };
         }
     }
     store(vel, bodies);
@@ -276,6 +351,26 @@ mod tests {
         for _ in 0..steps {
             w.step_fixed();
         }
+    }
+
+    #[test]
+    fn parallel_islands_match_one_thread() {
+        let build = || {
+            let mut w = world();
+            for i in 0..300 {
+                let mut b = cube((i / 3 % 10) as f32 * 3.0, 1.0 + (i % 3) as f32 * 1.99);
+                b.transform.position.z = (i / 30) as f32 * 3.0;
+                w.add_body(b);
+            }
+            w
+        };
+        let mut many = build();
+        run(&mut many, 60);
+        let mut one = build();
+        let guard = crate::pool::pool().caller.lock().unwrap();
+        run(&mut one, 60);
+        drop(guard);
+        assert!(many.bodies == one.bodies);
     }
 
     #[test]
