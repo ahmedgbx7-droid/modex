@@ -20,6 +20,17 @@ jobs:
           path: repo
       - name: Android armv7 shim
         run: cp repo/shim/require-builtin.js app/node_modules/node-addon-require-builtin/lib/index.js
+      - name: Build flock for android armv7
+        run: |
+          pkg=app/node_modules/@deepseek-ai/node-addon-system
+          mkdir -p $pkg/lib/android-arm out
+          $ANDROID_NDK_LATEST_HOME/toolchains/llvm/prebuilt/linux-x86_64/bin/armv7a-linux-androideabi24-clang -shared -fPIC -O2 -DNAPI_VERSION=8 -I"$(dirname "$(dirname "$(which node)")")/include/node" -o $pkg/lib/android-arm/flock.node $pkg/src/flock.c
+          cp $pkg/lib/android-arm/flock.node out/
+          node repo/shim/flock-patch.mjs $pkg/lib/flock.js
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flock-android-arm
+          path: out/flock.node
       - name: Report native modules
         run: |
           cd app
