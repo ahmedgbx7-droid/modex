@@ -30,6 +30,10 @@ jobs:
       - run: cargo run --release -p engine-model --example model_preview -- target/model.png 960 720 128
       - name: Render an imported glTF model
         run: cargo run --release -p engine-video --bin render-scene -- examples/models/sample.gltf target/import.png --size 640x360 --spp 64
+      - name: Export a scene and render it back
+        run: |
+          cargo run --release -p engine-video --bin render-scene -- examples/scenes/textures.scene target/export.glb
+          cargo run --release -p engine-video --bin render-scene -- target/export.glb target/export.png --size 640x360 --spp 64
       - name: Animate the studio scene
         run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/studio.scene target/studio.mp4 --size 640x360 --spp 32
       - run: cargo run --release -p engine-video --example conformance -- target/conformance
@@ -46,6 +50,8 @@ jobs:
           path: |
             engine/target/perfume-pt.png
             engine/target/import.png
+            engine/target/export.png
+            engine/target/export.glb
             engine/target/studio.png
             engine/target/modifiers.png
             engine/target/textures.png

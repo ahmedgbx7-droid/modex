@@ -288,6 +288,52 @@ pub fn decode(file: &[u8]) -> Result<TextureData, String> {
     Ok(TextureData { width, height, rgba })
 }
 
+/// Writes RGBA as a PNG with stored (uncompressed) blocks.
+pub fn encode(texture: &TextureData) -> Vec<u8> {
+    fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {
+        out.extend((data.len() as u32).to_be_bytes());
+        let start = out.len();
+        out.extend(kind);
+        out.extend(data);
+        let mut crc = !0u32;
+        for &byte in &out[start..] {
+            crc ^= byte as u32;
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb8_8320 & 0u32.wrapping_sub(crc & 1));
+            }
+        }
+        out.extend((!crc).to_be_bytes());
+    }
+    let mut raw = Vec::new();
+    for row in texture.rgba.chunks(texture.width as usize * 4) {
+        raw.push(0);
+        raw.extend(row);
+    }
+    let mut z = vec![0x78, 0x01];
+    let blocks = raw.chunks(65535).count();
+    for (i, block) in raw.chunks(65535).enumerate() {
+        z.push((i + 1 == blocks) as u8);
+        z.extend((block.len() as u16).to_le_bytes());
+        z.extend((!(block.len() as u16)).to_le_bytes());
+        z.extend(block);
+    }
+    let (mut a, mut b) = (1u32, 0u32);
+    for &v in &raw {
+        a = (a + v as u32) % 65521;
+        b = (b + a) % 65521;
+    }
+    z.extend(((b << 16) | a).to_be_bytes());
+    let mut head = Vec::new();
+    head.extend(texture.width.to_be_bytes());
+    head.extend(texture.height.to_be_bytes());
+    head.extend([8, 6, 0, 0, 0]);
+    let mut out = vec![137, 80, 78, 71, 13, 10, 26, 10];
+    chunk(&mut out, b"IHDR", &head);
+    chunk(&mut out, b"IDAT", &z);
+    chunk(&mut out, b"IEND", &[]);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

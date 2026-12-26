@@ -20,6 +20,8 @@
 //!   parent NAME (defined earlier)   at X Y Z   rot X Y Z (degrees)   scale X Y Z
 //!   key SECONDS at|rot|scale X Y Z [linear|bezier|constant]
 //! The last word shapes the motion from that key to the next one (default linear).
+pub mod export;
+
 use engine_assets::mesh::{lathe, rounded_box, sphere, torus, MeshData};
 use engine_assets::texture::{self, TextureData};
 use engine_core::{Quat, Vec3};

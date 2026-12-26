@@ -1,12 +1,32 @@
 //! render-scene file.scene out.png|out.mp4 [--size WxH] [--spp N] [--time S]
 //!              [--fps N] [--seconds S] [--qp N]
+//! An output of .glb or .obj exports the scene instead of rendering it.
 //! The input may also be a .glb, .gltf or .obj model.
 //! A .mp4 output animates the keyframes; its length defaults to the last key.
 use engine_assets::{gltf, obj};
 use engine_pathtrace::{from_scene, import, png};
-use engine_scene::Scene;
+use engine_scene::{export, Scene};
 use engine_video::Encoder;
 use std::path::Path;
+
+fn save(scene: &Scene, output: &Path, binary: bool) -> Result<(), String> {
+    let write = |path: &Path, data: &[u8]| std::fs::write(path, data).map_err(|e| format!("{}: {e}", path.display()));
+    if binary {
+        write(output, &export::to_glb(scene))?;
+    } else {
+        let stem = output.file_stem().and_then(|s| s.to_str()).unwrap_or("scene");
+        let files = export::to_obj(scene, stem);
+        write(output, files.obj.as_bytes())?;
+        // The OBJ names its library without spaces.
+        let library = stem.replace(char::is_whitespace, "_");
+        write(&output.with_file_name(format!("{library}.mtl")), files.mtl.as_bytes())?;
+        for (name, data) in &files.images {
+            write(&output.with_file_name(name), data)?;
+        }
+    }
+    println!("{}: exported", output.display());
+    Ok(())
+}
 
 fn run(args: &[String]) -> Result<(), String> {
     const USAGE: &str = "usage: render-scene file.scene out.png|out.mp4 [--size WxH] [--spp N] [--time S] [--fps N] [--seconds S] [--qp N]";
@@ -43,6 +63,15 @@ fn run(args: &[String]) -> Result<(), String> {
         "obj" => Some(obj::load(path)?),
         _ => None,
     };
+    let kind = Path::new(output).extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    if kind == "glb" || kind == "obj" {
+        if model.is_some() {
+            return Err("only a .scene file can be exported".into());
+        }
+        let text = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
+        let scene = Scene::parse_in(&text, Some(path.parent().unwrap_or(Path::new("."))))?;
+        return save(&scene, Path::new(output), kind == "glb");
+    }
     // A model is still; a scene file may have keyframes.
     let scene = match model {
         Some(_) => None,
