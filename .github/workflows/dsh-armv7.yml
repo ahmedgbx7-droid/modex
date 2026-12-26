@@ -1,0 +1,33 @@
+# Packages DeepSeek Harness for 32-bit Android (Termux). Nothing is built on the phone.
+name: dsh armv7
+on:
+  push:
+    branches: [dsh-armv7]
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24.24.0
+      - name: Install for android/arm
+        run: |
+          mkdir app && cd app && echo '{"private":true}' > package.json
+          npm i @deepseek-ai/dsh@0.3.0-rc.5 --os=android --cpu=arm --omit=dev --ignore-scripts --no-audit --no-fund
+      - name: Report native modules
+        run: |
+          cd app
+          { echo "## install scripts / platform packages"
+            node -e 'for(const [k,v] of Object.entries(require("./package-lock.json").packages)) if(v.hasInstallScript||v.os||v.cpu) console.log(k,v.version,v.hasInstallScript?"script":"",v.os||"",v.cpu||"")'
+            echo "## binding.gyp"; find node_modules -name binding.gyp
+            echo "## prebuilt binaries"; find node_modules -name '*.node'
+            du -sh node_modules
+          } | tee ../report.txt
+      - run: tar -czf dsh-android-arm.tar.gz app report.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dsh-android-arm
+          path: |
+            dsh-android-arm.tar.gz
+            report.txt
