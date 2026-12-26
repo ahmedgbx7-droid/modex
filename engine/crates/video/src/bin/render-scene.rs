@@ -1,7 +1,9 @@
 //! render-scene file.scene out.png|out.mp4 [--size WxH] [--spp N] [--time S]
 //!              [--fps N] [--seconds S] [--qp N]
+//! The input may also be a .glb, .gltf or .obj model.
 //! A .mp4 output animates the keyframes; its length defaults to the last key.
-use engine_pathtrace::{from_scene, png};
+use engine_assets::{gltf, obj};
+use engine_pathtrace::{from_scene, import, png};
 use engine_scene::Scene;
 use engine_video::Encoder;
 use std::path::Path;
@@ -34,17 +36,37 @@ fn run(args: &[String]) -> Result<(), String> {
     if width == 0 || height == 0 || width > 4096 || height > 4096 || spp == 0 {
         return Err("size must be 1 to 4096 and spp at least 1".into());
     }
-    let text = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
-    let scene = Scene::parse_in(&text, Some(Path::new(input).parent().unwrap_or(Path::new("."))))?;
+    let path = Path::new(input);
+    let extension = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    let model = match extension.as_str() {
+        "glb" | "gltf" => Some(gltf::load(path)?),
+        "obj" => Some(obj::load(path)?),
+        _ => None,
+    };
+    // A model is still; a scene file may have keyframes.
+    let scene = match model {
+        Some(_) => None,
+        None => {
+            let text = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
+            Some(Scene::parse_in(&text, Some(path.parent().unwrap_or(Path::new("."))))?)
+        }
+    };
+    let still = model.as_ref().map(|m| import::from_model(m, width as f32 / height as f32));
     let frame = |t: f32| -> Result<Vec<u8>, String> {
-        let (traced, camera) = from_scene(&scene, t)?;
-        Ok(traced.render(&camera, width, height, spp))
+        match (&still, &scene) {
+            (Some((traced, camera)), _) => Ok(traced.render(camera, width, height, spp)),
+            (None, Some(scene)) => {
+                let (traced, camera) = from_scene(scene, t)?;
+                Ok(traced.render(&camera, width, height, spp))
+            }
+            (None, None) => Err("nothing to render".into()),
+        }
     };
     let data = if output.ends_with(".png") {
         png::encode(width, height, &frame(time)?)
     } else if output.ends_with(".mp4") {
         let mut encoder = Encoder::new(width, height, fps, qp)?;
-        let last = scene.objects.iter().flat_map(|o| &o.keys).map(|k| k.time).fold(0.0, f32::max);
+        let last = scene.iter().flat_map(|s| &s.objects).flat_map(|o| &o.keys).map(|k| k.time).fold(0.0, f32::max);
         let length = seconds.unwrap_or(last);
         if !(length > 0.0 && length <= 600.0) {
             return Err("nothing to animate: add keys or --seconds (up to 600)".into());

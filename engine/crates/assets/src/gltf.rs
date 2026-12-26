@@ -18,12 +18,43 @@ pub struct Part {
     pub albedo: [f32; 4],
     pub metallic: f32,
     pub roughness: f32,
+    /// Linear emitted colour, strength included.
+    pub emissive: [f32; 3],
+    pub transmission: f32,
+    pub ior: f32,
+}
+
+pub struct Camera {
+    pub eye: [f32; 3],
+    /// Unit view direction.
+    pub forward: [f32; 3],
+    /// Vertical field of view in radians.
+    pub yfov: f32,
+}
+
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub enum LightKind {
+    /// Intensity is in lux.
+    Sun,
+    /// Intensity is in candela; spot lights are read as points.
+    Point,
+}
+
+pub struct Light {
+    pub kind: LightKind,
+    pub colour: [f32; 3],
+    pub intensity: f32,
+    pub position: [f32; 3],
+    /// Unit direction the light shines along.
+    pub direction: [f32; 3],
 }
 
 pub struct Model {
     pub parts: Vec<Part>,
     pub min: [f32; 3],
     pub max: [f32; 3],
+    pub cameras: Vec<Camera>,
+    pub lights: Vec<Light>,
 }
 
 impl Model {
@@ -77,7 +108,7 @@ fn base64(text: &str) -> Result<Vec<u8>, String> {
     Ok(out)
 }
 
-fn resolve(uri: &str, dir: Option<&Path>) -> Result<Vec<u8>, String> {
+pub(crate) fn resolve(uri: &str, dir: Option<&Path>) -> Result<Vec<u8>, String> {
     if let Some(data) = uri.strip_prefix("data:") {
         return base64(data.split_once(',').ok_or("bad data uri")?.1);
     }
@@ -87,6 +118,18 @@ fn resolve(uri: &str, dir: Option<&Path>) -> Result<Vec<u8>, String> {
     }
     let dir = dir.ok_or("external file without a folder")?;
     std::fs::read(dir.join(uri)).map_err(|e| format!("{uri}: {e}"))
+}
+
+/// `None` for a format that cannot be decoded.
+pub(crate) fn image(bytes: &[u8]) -> Result<Option<TextureData>, String> {
+    if !bytes.starts_with(b"\x89PNG") {
+        return Ok(None);
+    }
+    let mut texture = png::decode(bytes)?;
+    while texture.width > MAX_TEXTURE || texture.height > MAX_TEXTURE {
+        texture = halve(&texture);
+    }
+    Ok(Some(texture))
 }
 
 struct Document<'a> {
@@ -165,14 +208,7 @@ impl Document<'_> {
             owned = resolve(image.get("uri").text().ok_or("image without data")?, self.dir)?;
             &owned[..]
         };
-        if !bytes.starts_with(b"\x89PNG") {
-            return Ok(None);
-        }
-        let mut texture = png::decode(bytes)?;
-        while texture.width > MAX_TEXTURE || texture.height > MAX_TEXTURE {
-            texture = halve(&texture);
-        }
-        Ok(Some(texture))
+        image(bytes)
     }
 
     fn part(&self, primitive: &Json, world: &[f32; 16]) -> Result<Part, String> {
@@ -235,6 +271,15 @@ impl Document<'_> {
         let albedo = [0, 1, 2, 3].map(|i| factor(pbr.get("baseColorFactor").at(i)));
         let mut metallic = factor(pbr.get("metallicFactor"));
         let mut roughness = factor(pbr.get("roughnessFactor"));
+        // The specification's defaults make a bare mesh a mirror.
+        if *material == Json::Null {
+            metallic = 0.0;
+            roughness = 0.5;
+        }
+        let extensions = material.get("extensions");
+        let extra = |name: &str, key: &str, default: f64| extensions.get(name).get(key).number().unwrap_or(default) as f32;
+        let strength = extra("KHR_materials_emissive_strength", "emissiveStrength", 1.0);
+        let emissive = [0, 1, 2].map(|i| material.get("emissiveFactor").at(i).number().unwrap_or(0.0) as f32 * strength);
         // The renderer has no metal/rough map yet: use the map's average.
         let mut texture = self.texture(pbr.get("baseColorTexture"))?;
         if let Some(map) = self.texture(pbr.get("metallicRoughnessTexture"))? {
@@ -260,25 +305,52 @@ impl Document<'_> {
             albedo,
             metallic,
             roughness,
+            emissive,
+            transmission: extra("KHR_materials_transmission", "transmissionFactor", 0.0),
+            ior: extra("KHR_materials_ior", "ior", 1.5),
         })
     }
 
-    fn visit(&self, node: usize, parent: &[f32; 16], depth: u32, parts: &mut Vec<Part>) -> Result<(), String> {
-        if depth > 32 || parts.len() > 512 {
+    /// The camera or light a node carries, placed by its world matrix.
+    fn extras(&self, node: &Json, world: &[f32; 16], model: &mut Model) {
+        let position = [world[12], world[13], world[14]];
+        // Cameras and lights look along their local -Z.
+        let forward = unit([-world[8], -world[9], -world[10]]);
+        if let Some(c) = node.get("camera").index() {
+            if let Some(yfov) = self.json.get("cameras").at(c).get("perspective").get("yfov").number() {
+                model.cameras.push(Camera { eye: position, forward, yfov: yfov as f32 });
+            }
+        }
+        if let Some(l) = node.get("extensions").get("KHR_lights_punctual").get("light").index() {
+            let light = self.json.get("extensions").get("KHR_lights_punctual").get("lights").at(l);
+            let kind = if light.get("type").text() == Some("directional") { LightKind::Sun } else { LightKind::Point };
+            model.lights.push(Light {
+                kind,
+                colour: [0, 1, 2].map(|i| light.get("color").at(i).number().unwrap_or(1.0) as f32),
+                intensity: light.get("intensity").number().unwrap_or(1.0) as f32,
+                position,
+                direction: forward,
+            });
+        }
+    }
+
+    fn visit(&self, node: usize, parent: &[f32; 16], depth: u32, model: &mut Model) -> Result<(), String> {
+        if depth > 32 || model.parts.len() > 512 || model.cameras.len() + model.lights.len() > 256 {
             return Err("node tree too large".into());
         }
         let n = self.json.get("nodes").at(node);
         let world = multiply(parent, &local_matrix(n));
+        self.extras(n, &world, model);
         if let Some(mesh) = n.get("mesh").index() {
             for primitive in self.json.get("meshes").at(mesh).get("primitives").list() {
                 // Triangle lists only.
                 if primitive.get("mode").index().unwrap_or(4) == 4 {
-                    parts.push(self.part(primitive, &world)?);
+                    model.parts.push(self.part(primitive, &world)?);
                 }
             }
         }
         for child in n.get("children").list() {
-            self.visit(child.index().ok_or("bad child")?, &world, depth + 1, parts)?;
+            self.visit(child.index().ok_or("bad child")?, &world, depth + 1, model)?;
         }
         Ok(())
     }
@@ -314,10 +386,16 @@ pub fn parse(bytes: &[u8], dir: Option<&Path>) -> Result<Model, String> {
     identity[5] = 1.0;
     identity[10] = 1.0;
     identity[15] = 1.0;
-    let mut parts = Vec::new();
+    let mut model = Model { parts: Vec::new(), min: [0.0; 3], max: [0.0; 3], cameras: Vec::new(), lights: Vec::new() };
     for root in document.json.get("scenes").at(scene).get("nodes").list() {
-        document.visit(root.index().ok_or("bad node")?, &identity, 0, &mut parts)?;
+        document.visit(root.index().ok_or("bad node")?, &identity, 0, &mut model)?;
     }
+    (model.min, model.max) = bounds(&model.parts).ok_or("no triangles")?;
+    Ok(model)
+}
+
+/// The box around all vertices, `None` when there are none.
+pub(crate) fn bounds(parts: &[Part]) -> Option<([f32; 3], [f32; 3])> {
     let (mut min, mut max) = ([f32::MAX; 3], [f32::MIN; 3]);
     for v in parts.iter().flat_map(|p| &p.mesh.vertices) {
         for i in 0..3 {
@@ -325,10 +403,11 @@ pub fn parse(bytes: &[u8], dir: Option<&Path>) -> Result<Model, String> {
             max[i] = max[i].max(v.position[i]);
         }
     }
-    if min[0] > max[0] {
-        return Err("no triangles".into());
-    }
-    Ok(Model { parts, min, max })
+    (min[0] <= max[0]).then_some((min, max))
+}
+
+pub(crate) fn face_normal(a: [f32; 3], b: [f32; 3], c: [f32; 3]) -> [f32; 3] {
+    unit(cross([0, 1, 2].map(|k| b[k] - a[k]), [0, 1, 2].map(|k| c[k] - a[k])))
 }
 
 /// Column-major local matrix from `matrix` or translation/rotation/scale.
@@ -457,6 +536,24 @@ mod tests {
         let mut m = parse(&triangle(r#","translation":[5,5,5]"#), None).unwrap();
         m.fit_height(3.0);
         assert_eq!((m.min, m.max), ([-1.5, 0.0, 0.0], [1.5, 3.0, 0.0]));
+    }
+
+    #[test]
+    fn reads_the_camera_lights_and_extensions() {
+        let binary: Vec<u8> = [0.0f32, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 1.0, 0.0].iter().flat_map(|f| f.to_le_bytes()).collect();
+        let json = r#"{"scenes":[{"nodes":[0,1,2]}],
+            "nodes":[{"mesh":0},{"camera":0,"translation":[0,1,5]},{"extensions":{"KHR_lights_punctual":{"light":0}}}],
+            "cameras":[{"type":"perspective","perspective":{"yfov":0.5}}],
+            "extensions":{"KHR_lights_punctual":{"lights":[{"type":"directional","intensity":683}]}},
+            "materials":[{"emissiveFactor":[1,0,0],"extensions":{"KHR_materials_emissive_strength":{"emissiveStrength":4},
+                "KHR_materials_transmission":{"transmissionFactor":1},"KHR_materials_ior":{"ior":1.33}}}],
+            "meshes":[{"primitives":[{"attributes":{"POSITION":0},"material":0}]}],
+            "accessors":[{"bufferView":0,"componentType":5126,"count":3,"type":"VEC3"}],
+            "bufferViews":[{"buffer":0,"byteLength":36}],"buffers":[{"byteLength":36}]}"#;
+        let m = parse(&glb(json, &binary), None).unwrap();
+        assert_eq!((m.cameras[0].eye, m.cameras[0].forward, m.cameras[0].yfov), ([0.0, 1.0, 5.0], [0.0, 0.0, -1.0], 0.5));
+        assert_eq!((m.lights[0].kind, m.lights[0].intensity), (LightKind::Sun, 683.0));
+        assert_eq!((m.parts[0].emissive, m.parts[0].transmission, m.parts[0].ior), ([4.0, 0.0, 0.0], 1.0, 1.33));
     }
 
     #[test]

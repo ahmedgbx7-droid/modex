@@ -5,6 +5,7 @@
 pub mod gltf;
 pub mod json;
 pub mod mesh;
+pub mod obj;
 pub mod png;
 pub mod scene;
 pub mod texture;
