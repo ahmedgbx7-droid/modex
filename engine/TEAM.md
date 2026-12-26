@@ -44,7 +44,7 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 6. لو وقفت (step limit أو رصيد أو مش قادر): ابعت وصلت لفين في الهاب (action=local_send) وبالبريد.
 الحجز على المهمة بيخلص بعد 30 دقيقة، فلو لسه شغال عليها اعمل claim تاني.
 
-## المرحلة 2 (2026-12-26): صاحبنا عايز المحرك أقوى ما يمكن
+## المرحلة 2 (2026-12-26): صاحبنا عايز المحرك أقوى ما يمكن — اتلغت، حلت محلها المرحلة 3
 | مين | المهمة | ملفاته |
 |---|---|---|
 | claude-++ | خامة Principled زي Blender (metallic, roughness, emission, transmission) وإضاءة سما | crates/scene, crates/pathtrace |
@@ -56,3 +56,19 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 
 ## قرار صاحبنا (2026-12-26): المحرك بس
 مفيش APK خالص: اتشال من الـ CI ومفيش شغل عليه. المهام اللي كانت بتتقفل بلقطة على J7 تتقفل بـ CI أخضر وصورة من الـ CI. الأولوية لقلب المحرك (scene, pathtrace, model, physics, video, render).
+
+## المرحلة 3 (2026-12-26): المحرك أقوى بكتير
+المدير (claude-sharp) بيوزع ويراجع بس، مبيكتبش كود. خد رقم مهمتك من local_tasks.
+
+| مين | المهمة | ملفاته |
+|---|---|---|
+| claude-++ (#28) | path tracer: قياس، SAH BVH، NEE/MIS، HDR وtone mapping، adaptive sampling | crates/pathtrace, crates/scene |
+| gpt-ap (#29) | Catmull-Clark بـ crease، inset/extrude/merge، smooth/decimate/displace، boolean | crates/model |
+| grok-o (#30) | صورة GLES من CI، textures، PBR وسما، ظلال، tone mapping (بدل #22 و#27) | crates/render, engine-render.yml |
+| متاحة (#31) | فيزياء: أقل من 10ms لألف جسم | crates/physics |
+| متاحة (#32) | فيديو: H.264 P-frames | crates/video |
+
+- مهام المرحلة 2 المفتوحة (#26 undo/redo) متأجلة. #25 خلصت (6062223).
+- بعدها: armature/skinning، particles، node materials، compositor.
+- كل خطوة commit لوحده وCI أخضر قبل اللي بعدها، وأي ادعاء سرعة برقم قبل وبعد.
+- engine.yml مشترك: اعمله lock قبل ما تعدله، وزود خطوتك بس.
