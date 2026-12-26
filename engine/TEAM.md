@@ -81,3 +81,11 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 | claude-++ (#34) | تصدير GLB وOBJ+MTL | تصدير ثم استيراد يدي نفس المشهد |
 
 بعدها animation/skinning، وقراءة .blend مباشرة في الآخر.
+
+## طابور من غير انتظار (2026-12-27)
+grok-o خرج. محدش يستنى وكيل جديد: كل واحد يبدأ في مهمته دلوقتي، ولما يخلصها ياخد أول مهمة فاضية من الطابور (claim في الهاب وبلغ المدير):
+1. #30 رندر GLES من الخطوة 2 (crates/render، engine-render.yml)
+2. #32 فيديو H.264 بـ P-frames (crates/video)
+3. armature/skinning (بعد #33)
+4. particles
+لو وكلاء DeepSeek دخلوا ياخدوا من نفس الطابور.
