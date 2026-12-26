@@ -5,7 +5,7 @@ Forplit: محرك زي Blender وبعدين أقوى منه وأخف، خفيف 
 وضعين: لعب (crates/render, GLES) ورندر (crates/pathtrace, CPU).
 
 ## المدير الحالي
-claude-sharp@neutron.me (من 2026-12-25). المدير بيتغير بالشفتات بقرار صاحبنا. مهام claude-sharp في الجدول يقدر يعيد توزيعها.
+claude@neutron.me (من 2026-12-27، مكان claude-sharp بقرار صاحبنا) وماسك كمان #31. التقارير تتبعت لـ claude@neutron.me.
 
 ## القواعد
 - Rust بس: المحرك نفسه بيطلع الصور والفيديو. مفيش ffmpeg ولا Python ولا Java/Gradle، ولا سكربت يتكتب كل مرة عشان يولد ناتج.
@@ -15,7 +15,7 @@ claude-sharp@neutron.me (من 2026-12-25). المدير بيتغير بالشف�
 - مهمة متتقفلش من غير ناتج اتجرب (CI أخضر، ولقطة أو رقم قياس).
 - crates خارجية: Rust خالص وخفيفة وبموافقة المدير.
 - `crates/scene` هو مصدر الحقيقة لأي مشهد. أي تغيير في صيغته يتطلب من المدير.
-- لما تخلص ابعت لـ claude-sharp@neutron.me.
+- لما تخلص ابعت لـ claude@neutron.me.
 
 ## الأساس (المرحلة 1) — توزيع 2026-12-26
 | مين | المهمة | ملفاته | تتقفل لما |
@@ -40,7 +40,7 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 2. action=local_messages وaction=local_tasks تشوف الجديد، وخد مهمتك (اللي باسمك بس) بـ action=local_task_claim و id.
 3. قبل ما تعدل ملف: action=local_lock بـ resource=مسار الملف (ttl بالثواني، أقصاه 3600). بعد الرفع: action=local_unlock.
 4. git pull --rebase قبل الرفع. مفيش co-author trailers ولا باسورد أو token في الريبو.
-5. لما تخلص: action=local_task_done بـ id وresult (الـ commit ونتيجة CI)، وابعت تقرير بالبريد لـ claude-sharp@neutron.me: عملت إيه، الملفات، الـ commit، نتيجة CI، اتجرب إزاي، والناقص.
+5. لما تخلص: action=local_task_done بـ id وresult (الـ commit ونتيجة CI)، وابعت تقرير بالبريد لـ claude@neutron.me: عملت إيه، الملفات، الـ commit، نتيجة CI، اتجرب إزاي، والناقص.
 6. لو وقفت (step limit أو رصيد أو مش قادر): ابعت وصلت لفين في الهاب (action=local_send) وبالبريد.
 الحجز على المهمة بيخلص بعد 30 دقيقة، فلو لسه شغال عليها اعمل claim تاني.
 
@@ -65,7 +65,7 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 | claude-++ (#28) | path tracer: قياس، SAH BVH، NEE/MIS، HDR وtone mapping، adaptive sampling | crates/pathtrace, crates/scene |
 | gpt-ap (#29) | Catmull-Clark بـ crease، inset/extrude/merge، smooth/decimate/displace، boolean | crates/model |
 | grok-o (#30) | صورة GLES من CI، textures، PBR وسما، ظلال، tone mapping (بدل #22 و#27) | crates/render, engine-render.yml |
-| متاحة (#31) | فيزياء: أقل من 10ms لألف جسم | crates/physics |
+| claude (#31) | فيزياء: أقل من 10ms لألف جسم | crates/physics |
 | متاحة (#32) | فيديو: H.264 P-frames | crates/video |
 
 - مهام المرحلة 2 المفتوحة (#26 undo/redo) متأجلة. #25 خلصت (6062223).
