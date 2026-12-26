@@ -5,6 +5,7 @@ mod bridge;
 mod bvh;
 mod denoise;
 mod film;
+pub mod import;
 pub mod png;
 
 pub use bridge::from_scene;
