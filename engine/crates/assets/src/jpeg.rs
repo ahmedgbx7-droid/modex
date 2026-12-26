@@ -116,7 +116,6 @@ struct Scan {
     low: u32,
 }
 
-#[derive(Default)]
 struct Decoder {
     width: usize,
     height: usize,
@@ -307,9 +306,20 @@ impl Decoder {
         let mut rgba = Vec::with_capacity(self.width * self.height * 4);
         for y in 0..self.height {
             for x in 0..self.width {
+                // Subsampled planes are blended between pixel centres, as libjpeg does.
                 let at = |i: usize| {
                     let c = &self.components[i];
-                    planes[i][y * c.v / vmax * c.stride * 8 + x * c.h / hmax] as f32
+                    let row = c.stride * 8;
+                    let axis = |p: usize, factor: usize, most: usize, size: usize| {
+                        let s = ((p as f32 + 0.5) * factor as f32 / most as f32 - 0.5).max(0.0);
+                        (s as usize, (s as usize + 1).min((size * factor).div_ceil(most) - 1), s.fract())
+                    };
+                    let (x0, x1, fx) = axis(x, c.h, hmax, self.width);
+                    let (y0, y1, fy) = axis(y, c.v, vmax, self.height);
+                    let p = |x: usize, y: usize| planes[i][y * row + x] as f32;
+                    let top = p(x0, y0) + (p(x1, y0) - p(x0, y0)) * fx;
+                    let bottom = p(x0, y1) + (p(x1, y1) - p(x0, y1)) * fx;
+                    top + (bottom - top) * fy
                 };
                 let luma = at(0);
                 let rgb = if self.components.len() == 3 {
@@ -412,7 +422,16 @@ pub fn decode(file: &[u8]) -> Result<TextureData, String> {
     if !file.starts_with(&[0xff, 0xd8]) {
         return Err("jpeg: not a JPEG".into());
     }
-    let mut d = Decoder::default();
+    let mut d = Decoder {
+        width: 0,
+        height: 0,
+        progressive: false,
+        components: Vec::new(),
+        quant: [[0; 64]; 4],
+        dc: Default::default(),
+        ac: Default::default(),
+        restart: 0,
+    };
     let mut at = 2;
     let mut scanned = false;
     while at + 2 <= file.len() {
