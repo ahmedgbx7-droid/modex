@@ -177,7 +177,7 @@ impl Scene {
         for _ in 0..16 {
             RAYS.with(|r| r.set(r.get() + 1));
             let Some((t, _, _, tri)) = self.bvh.hit(p, d, far) else { return through };
-            let glass = match self.materials[tri.material as usize].surface {
+            let glass = match self.materials[self.bvh.material(tri) as usize].surface {
                 Surface::Dielectric { .. } => true,
                 Surface::Principled { metallic, transmission, .. } => metallic < 0.5 && transmission > 0.5,
                 _ => false,
@@ -266,6 +266,7 @@ impl Scene {
                 light += mul(through, self.sky(d));
                 break;
             };
+            let tri = self.bvh.tri(tri);
             let w = 1.0 - u - v;
             let smooth = (tri.n[0] * w + tri.n[1] * u + tri.n[2] * v).normalized();
             let mut geometric = cross(tri.e1, tri.e2).normalized();
