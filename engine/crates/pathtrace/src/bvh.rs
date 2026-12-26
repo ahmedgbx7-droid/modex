@@ -154,6 +154,9 @@ impl Bvh {
     /// Closest hit: distance, barycentrics and triangle index.
     pub fn hit(&self, o: Vec3, d: Vec3, mut far: f32) -> Option<(f32, f32, f32, u32)> {
         let inv = Vec3::new(1.0 / d.x, 1.0 / d.y, 1.0 / d.z);
+        if self.edges.is_empty() {
+            return None;
+        }
         let mut best = None;
         // Far children wait here with their entry distance.
         let mut stack = [(0u32, 0.0f32); 64];
