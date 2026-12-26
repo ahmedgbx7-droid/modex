@@ -1,0 +1,25 @@
+name: product-video
+on:
+  push:
+    branches: [engine]
+    paths: [engine/examples/scenes/perfume-table.scene, .github/workflows/product-video.yml]
+jobs:
+  stills:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: engine}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/perfume-table.scene target/far.png --size 640x360 --spp 48 --time 0.5
+      - run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/perfume-table.scene target/near.png --size 640x360 --spp 48 --time 4
+      - uses: actions/upload-artifact@v4
+        with: {name: stills, path: "engine/target/*.png"}
+  video:
+    runs-on: ubuntu-latest
+    defaults: {run: {working-directory: engine}}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/perfume-table.scene target/perfume-table.mp4 --size 640x360 --spp 32 --fps 24 --qp 22
+      - uses: actions/upload-artifact@v4
+        with: {name: video, path: engine/target/perfume-table.mp4}
