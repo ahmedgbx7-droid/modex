@@ -96,12 +96,41 @@ impl SceneBuilder {
     }
 
     pub fn build(self) -> Scene {
-        Scene { bvh: Bvh::new(self.tris), materials: self.materials, lights: self.lights, world: self.world, sun: self.sun }
+        let bvh = Bvh::new(self.tris);
+        // Glowing triangles, picked in proportion to the power they give off.
+        let mut emitters = Vec::new();
+        let mut total = 0.0;
+        for i in 0..bvh.len() as u32 {
+            let m = &self.materials[bvh.material(i) as usize];
+            let glow = glow(m);
+            if glow > 0.0 {
+                let t = bvh.tri(i);
+                total += glow * cross(t.e1, t.e2).length() * 0.5;
+                emitters.push((i, total));
+            }
+        }
+        Scene { bvh, emitters, total, materials: self.materials, lights: self.lights, world: self.world, sun: self.sun }
     }
+}
+
+/// Brightness a material emits, ignoring its texture.
+fn glow(m: &Material) -> f32 {
+    match m.surface {
+        Surface::Principled { emission, .. } => luminance(m.colour * emission).max(0.0),
+        _ => 0.0,
+    }
+}
+
+/// Power heuristic: the weight of a sample drawn with density `a` against `b`.
+fn mis(a: f32, b: f32) -> f32 {
+    a * a / (a * a + b * b)
 }
 
 pub struct Scene {
     bvh: Bvh,
+    /// Emissive triangles with the running total of their power.
+    emitters: Vec<(u32, f32)>,
+    total: f32,
     materials: Vec<Material>,
     lights: Vec<Light>,
     world: Option<[Vec3; 2]>,
@@ -207,9 +236,38 @@ impl Scene {
             if cos <= 0.0 || cos_light <= 0.0 {
                 continue;
             }
-            let weight = cos * cos_light * area / (distance * distance * std::f32::consts::PI);
-            sum += l.emission * (weight * self.visibility(p, d, distance - 1e-3));
+            let bounce = cos / std::f32::consts::PI;
+            let light = distance * distance / (cos_light * area);
+            sum += l.emission * (bounce / light * mis(light, bounce) * self.visibility(p, d, distance - 1e-3));
         }
+        if !self.emitters.is_empty() {
+            let at = rng.next() * self.total;
+            let k = self.emitters.partition_point(|e| e.1 <= at).min(self.emitters.len() - 1);
+            let tri = self.bvh.tri(self.emitters[k].0);
+            let root = rng.next().sqrt();
+            let (u, v) = (1.0 - root, rng.next() * root);
+            let to = tri.a + tri.e1 * u + tri.e2 * v - p;
+            let distance = to.length();
+            let d = to * (1.0 / distance);
+            let cos_light = d.dot(cross(tri.e1, tri.e2).normalized()).abs();
+            let cos = d.dot(n);
+            if cos > 0.0 && cos_light > 1e-4 {
+                let material = &self.materials[tri.material as usize];
+                let mut colour = material.colour;
+                if let Some(texture) = &material.texture {
+                    let w = 1.0 - u - v;
+                    let uv = [0, 1].map(|i| tri.uv[0][i] * w + tri.uv[1][i] * u + tri.uv[2][i] * v);
+                    colour = mul(colour, sample(texture, uv[0], uv[1]));
+                }
+                if let Surface::Principled { emission, .. } = material.surface {
+                    let bounce = cos / std::f32::consts::PI;
+                    let light = glow(material) / self.total * distance * distance / cos_light;
+                    let reach = distance * (1.0 - 1e-4) - 1e-3;
+                    sum += colour * (emission * bounce / light * mis(light, bounce) * self.visibility(p, d, reach));
+                }
+            }
+        }
+        // The sun is not visible to bounce rays, so it needs no weighting.
         if let Some((direction, strength)) = self.sun {
             // A little spread softens the shadow edge.
             let d = (direction + rng.unit() * 0.01).normalized();
@@ -228,8 +286,10 @@ impl Scene {
         // Materials of the dielectric volumes the ray is inside.
         let mut inside = [0u32; 8];
         let mut depth = 0;
-        // Set after a diffuse bounce: lights were already sampled directly.
-        let mut sampled = false;
+        // Set after a diffuse bounce, where lights were also sampled directly:
+        // that point and the density of the bounced direction. Zero means the
+        // ray went through glass since, and direct light already counted it.
+        let mut previous: Option<(Vec3, f32)> = None;
         let dielectric = |m: u32| match self.materials[m as usize].surface {
             Surface::Dielectric { ior, priority, absorb } => (priority, ior, absorb),
             Surface::Principled { ior, .. } => (1, ior, Vec3::ZERO),
@@ -256,10 +316,21 @@ impl Scene {
             if travel < f32::MAX {
                 through = mul(through, Vec3::new((-a.x * travel).exp(), (-a.y * travel).exp(), (-a.z * travel).exp()));
             }
-            if let Some((_, emission)) = lamp {
-                if !sampled {
-                    light += mul(through, emission);
-                }
+            if let Some((at, emission)) = lamp {
+                let weight = match previous {
+                    None => 1.0,
+                    Some((_, density)) if density <= 0.0 => 0.0,
+                    Some((from, density)) => {
+                        // Sum over the lamps at this spot; one in practice.
+                        let l = self.lights.iter().find(|l| l.hit(o, d) == Some(at));
+                        l.map_or(1.0, |l| {
+                            let cos_area = -d.dot(cross(l.u, l.v));
+                            let to = o + d * at - from;
+                            mis(density, to.dot(to) / cos_area)
+                        })
+                    }
+                };
+                light += mul(through, emission * weight);
                 break;
             }
             let Some((t, u, v, tri)) = hit else {
@@ -290,7 +361,18 @@ impl Scene {
             let mut surface = material.surface;
             let mut frost = 0.0;
             if let Surface::Principled { metallic, roughness, transmission, ior, emission } = surface {
-                light += mul(through, colour * emission);
+                let glow = glow(material);
+                let weight = match previous {
+                    _ if self.emitters.is_empty() || glow <= 0.0 => 1.0,
+                    None => 1.0,
+                    Some((_, density)) if density <= 0.0 => 0.0,
+                    Some((from, density)) => {
+                        let to = p - from;
+                        let cos = d.dot(geometric).abs().max(1e-4);
+                        mis(density, glow / self.total * to.dot(to) / cos)
+                    }
+                };
+                light += mul(through, colour * (emission * weight));
                 // A ray already inside this volume must leave through glass.
                 let within = inside[..depth].contains(&tri.material);
                 surface = if !within && rng.next() < metallic {
@@ -322,7 +404,7 @@ impl Scene {
                     if d.dot(normal) <= 0.0 {
                         break;
                     }
-                    sampled = true;
+                    previous = Some((o, d.dot(shading).max(0.0) / std::f32::consts::PI));
                 }
                 Surface::Metal { roughness } => {
                     d = (reflect(d, shading) + rng.unit() * roughness).normalized();
@@ -331,7 +413,7 @@ impl Scene {
                     }
                     o = p + normal * 2e-4;
                     through = mul(through, colour);
-                    sampled = false;
+                    previous = None;
                 }
                 Surface::Dielectric { ior, priority, .. } => {
                     let mut after = inside;
@@ -369,6 +451,9 @@ impl Scene {
                         through = mul(through, colour);
                         inside = after;
                         depth = count;
+                    }
+                    if let Some(point) = &mut previous {
+                        point.1 = 0.0;
                     }
                     if frost > 0.0 {
                         d = (d + rng.unit() * frost).normalized();
@@ -528,6 +613,29 @@ mod tests {
         let mut black = ball(Surface::Diffuse, grey);
         black.world = Some([Vec3::ZERO, Vec3::ZERO]);
         assert!(centre(&black) < 5);
+    }
+
+    #[test]
+    fn sampling_glowing_meshes_keeps_the_brightness_and_cuts_noise() {
+        let mut b = SceneBuilder::default();
+        let grey = b.material(Material { colour: Vec3::new(0.6, 0.6, 0.6), texture: None, surface: Surface::Diffuse });
+        let surface = Surface::Principled { metallic: 0.0, roughness: 0.5, transmission: 0.0, ior: 1.5, emission: 10.0 };
+        let lamp = b.material(Material { colour: Vec3::new(1.0, 1.0, 1.0), texture: None, surface });
+        b.add(&sphere(1.0, 32, 48), grey, Vec3::ZERO);
+        b.add(&sphere(0.5, 16, 24), lamp, Vec3::new(0.0, 2.2, 1.0));
+        b.world = Some([Vec3::ZERO, Vec3::ZERO]);
+        let mut scene = b.build();
+        let render = |scene: &Scene, samples| scene.image(&camera(), 24, 24, samples, false).0;
+        let error = |a: &[u8], b: &[u8]| a.iter().zip(b).map(|(&a, &b)| (a as f64 - b as f64).powi(2)).sum::<f64>();
+        let reference = render(&scene, 1024);
+        let sampled = error(&render(&scene, 8), &reference);
+        scene.emitters.clear();
+        let brute = render(&scene, 1024);
+        let blind = error(&render(&scene, 8), &reference);
+        let mean = |i: &[u8]| i.iter().map(|&v| v as f64).sum::<f64>() / i.len() as f64;
+        let (a, c) = (mean(&reference), mean(&brute));
+        assert!((a - c).abs() < a * 0.06, "{a} vs {c}");
+        assert!(sampled < blind * 0.5, "{sampled} vs {blind}");
     }
 
     #[test]
