@@ -19,6 +19,8 @@ jobs:
         with:
           packages: ndk;26.3.11579264 platform-tools platforms;android-28 build-tools;28.0.3
       - run: cargo test --workspace
+      - name: Path tracer benchmark
+        run: cargo run --release -p engine-pathtrace --example ptbench -- target/bench.png
       - name: Test render of the glass bottle
         run: cargo run --release -p engine-pathtrace --example pathtrace -- target/perfume-pt.png 720 900 128
       - run: cargo run --release -p engine-pathtrace --example pathtrace -- examples/scenes/studio.scene target/studio.png 960 720 128
@@ -45,6 +47,7 @@ jobs:
             engine/target/modifiers.png
             engine/target/textures.png
             engine/target/principled.png
+            engine/target/bench.png
             engine/target/model.png
           if-no-files-found: error
       - name: Configure Android ARMv7 linker

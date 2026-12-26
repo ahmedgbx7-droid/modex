@@ -12,8 +12,14 @@ use denoise::{demodulate, luminance, Pixel};
 use engine_assets::mesh::MeshData;
 use engine_assets::texture::TextureData;
 use engine_core::{cross, Vec3};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::cell::Cell;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Mutex;
+
+thread_local! {
+    /// Rays cast by this thread, for benchmarking.
+    static RAYS: Cell<u64> = const { Cell::new(0) };
+}
 
 #[derive(Clone, Copy)]
 pub enum Surface {
@@ -169,6 +175,7 @@ impl Scene {
     fn visibility(&self, mut p: Vec3, d: Vec3, mut far: f32) -> f32 {
         let mut through = 1.0;
         for _ in 0..16 {
+            RAYS.with(|r| r.set(r.get() + 1));
             let Some((t, _, _, tri)) = self.bvh.hit(p, d, far) else { return through };
             let glass = match self.materials[tri.material as usize].surface {
                 Surface::Dielectric { .. } => true,
@@ -235,6 +242,7 @@ impl Scene {
                 .unwrap_or((0, 1.0, Vec3::ZERO))
         };
         for bounce in 0..24 {
+            RAYS.with(|r| r.set(r.get() + 1));
             let hit = self.bvh.hit(o, d, f32::MAX);
             let far = hit.as_ref().map_or(f32::MAX, |h| h.0);
             let lamp = self
@@ -379,10 +387,15 @@ impl Scene {
 
     /// Renders on all cores and returns gamma-encoded RGB8, top row first.
     pub fn render(&self, camera: &Camera, width: u32, height: u32, samples: u32) -> Vec<u8> {
+        self.image(camera, width, height, samples, true).0
+    }
+
+    /// Like `render`, and also returns how many rays were cast.
+    pub fn render_counted(&self, camera: &Camera, width: u32, height: u32, samples: u32) -> (Vec<u8>, u64) {
         self.image(camera, width, height, samples, true)
     }
 
-    fn image(&self, camera: &Camera, width: u32, height: u32, samples: u32, denoised: bool) -> Vec<u8> {
+    fn image(&self, camera: &Camera, width: u32, height: u32, samples: u32, denoised: bool) -> (Vec<u8>, u64) {
         let forward = (camera.target - camera.eye).normalized();
         let right = cross(forward, Vec3::new(0.0, 1.0, 0.0)).normalized();
         let up = cross(right, forward);
@@ -393,10 +406,12 @@ impl Scene {
         let mut pixels = vec![blank; (width * height) as usize];
         let rows = Mutex::new(pixels.chunks_mut(width as usize));
         let done = AtomicUsize::new(0);
+        let rays = AtomicU64::new(0);
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         std::thread::scope(|scope| {
             for _ in 0..threads {
                 scope.spawn(|| loop {
+                    rays.fetch_add(RAYS.with(|r| r.replace(0)), Ordering::Relaxed);
                     let next = {
                         let mut rows = rows.lock().unwrap();
                         let y = done.fetch_add(1, Ordering::Relaxed);
@@ -451,7 +466,7 @@ impl Scene {
                 image.push((c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5) as u8);
             }
         }
-        image
+        (image, rays.into_inner())
     }
 }
 
@@ -492,10 +507,10 @@ mod tests {
         b.add(&sphere(1.0, 32, 48), m, Vec3::ZERO);
         b.lights.push(Light { corner: Vec3::new(-0.5, 2.5, 1.0), u: Vec3::new(1.0, 0.0, 0.0), v: Vec3::new(0.0, 0.0, 1.0), emission: Vec3::new(8.0, 8.0, 8.0) });
         let scene = b.build();
-        let reference = scene.image(&camera(), 48, 48, 512, false);
+        let reference = scene.image(&camera(), 48, 48, 512, false).0;
         let error = |image: Vec<u8>| image.iter().zip(&reference).map(|(&a, &b)| (a as f64 - b as f64).powi(2)).sum::<f64>();
-        let noisy = error(scene.image(&camera(), 48, 48, 8, false));
-        let clean = error(scene.image(&camera(), 48, 48, 8, true));
+        let noisy = error(scene.image(&camera(), 48, 48, 8, false).0);
+        let clean = error(scene.image(&camera(), 48, 48, 8, true).0);
         assert!(clean < noisy * 0.7, "{clean} vs {noisy}");
     }
 
