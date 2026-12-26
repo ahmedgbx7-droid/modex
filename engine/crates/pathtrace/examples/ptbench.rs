@@ -2,7 +2,7 @@
 //! `ptbench [out.png]`. Do not change the scene, or numbers stop comparing.
 use engine_assets::mesh::sphere;
 use engine_core::Vec3;
-use engine_pathtrace::{png, Camera, Light, Material, SceneBuilder, Surface};
+use engine_pathtrace::{png, Camera, Light, Material, SceneBuilder, Surface, Tonemap};
 use std::time::Instant;
 
 fn main() {
@@ -41,11 +41,12 @@ fn main() {
     });
     b.sun = Some((Vec3::new(0.4, 0.7, 0.5).normalized(), Vec3::new(1.5, 1.4, 1.2)));
     let start = Instant::now();
-    let scene = b.build();
+    let mut scene = b.build();
     let build = start.elapsed().as_secs_f64();
     let camera = Camera { eye: Vec3::new(7.0, 5.0, 9.0), target: Vec3::ZERO, fov: 45.0, aperture: 0.0 };
     let start = Instant::now();
-    let (image, rays) = scene.render_counted(&camera, width, height, samples);
+    let film = scene.render_film(&camera, width, height, samples);
+    let (image, rays) = (film.to_rgb8(scene.tonemap), film.rays);
     let seconds = start.elapsed().as_secs_f64();
     println!(
         "ptbench: {} triangles, build {build:.3} s, {width}x{height} {samples} spp in {seconds:.3} s, {rays} rays, {:.3} Mrays/s",
@@ -54,5 +55,19 @@ fn main() {
     );
     if let Some(path) = std::env::args().nth(1) {
         std::fs::write(&path, png::encode(width, height, &image)).expect("write image");
+        // Same scene again with adaptive sampling, shown with AgX.
+        scene.noise = 0.03;
+        let start = Instant::now();
+        let film = scene.render_film(&camera, width, height, samples * 4);
+        println!(
+            "adaptive: up to {} spp, mean {:.1} spp in {:.3} s",
+            samples * 4,
+            film.samples as f64 / f64::from(width * height),
+            start.elapsed().as_secs_f64()
+        );
+        let stem = path.trim_end_matches(".png");
+        let agx = png::encode(width, height, &film.to_rgb8(Tonemap::Agx));
+        std::fs::write(format!("{stem}-agx.png"), agx).expect("write image");
+        std::fs::write(format!("{stem}.hdr"), film.to_hdr()).expect("write image");
     }
 }

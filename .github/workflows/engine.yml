@@ -48,6 +48,8 @@ jobs:
             engine/target/textures.png
             engine/target/principled.png
             engine/target/bench.png
+            engine/target/bench-agx.png
+            engine/target/bench.hdr
             engine/target/model.png
           if-no-files-found: error
       - name: Configure Android ARMv7 linker

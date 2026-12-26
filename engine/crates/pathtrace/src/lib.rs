@@ -4,9 +4,11 @@
 mod bridge;
 mod bvh;
 mod denoise;
+mod film;
 pub mod png;
 
 pub use bridge::from_scene;
+pub use film::{Film, Tonemap};
 use bvh::{Bvh, Tri};
 use denoise::{demodulate, luminance, Pixel};
 use engine_assets::mesh::MeshData;
@@ -109,7 +111,7 @@ impl SceneBuilder {
                 emitters.push((i, total));
             }
         }
-        Scene { bvh, emitters, total, materials: self.materials, lights: self.lights, world: self.world, sun: self.sun }
+        Scene { noise: 0.0, tonemap: Tonemap::default(), bvh, emitters, total, materials: self.materials, lights: self.lights, world: self.world, sun: self.sun }
     }
 }
 
@@ -127,6 +129,10 @@ fn mis(a: f32, b: f32) -> f32 {
 }
 
 pub struct Scene {
+    /// Adaptive sampling: a pixel stops once its noise is below this share of
+    /// its brightness. 0 takes every sample.
+    pub noise: f32,
+    pub tonemap: Tonemap,
     bvh: Bvh,
     /// Emissive triangles with the running total of their power.
     emitters: Vec<(u32, f32)>,
@@ -473,15 +479,21 @@ impl Scene {
 
     /// Renders on all cores and returns gamma-encoded RGB8, top row first.
     pub fn render(&self, camera: &Camera, width: u32, height: u32, samples: u32) -> Vec<u8> {
-        self.image(camera, width, height, samples, true).0
+        self.render_film(camera, width, height, samples).to_rgb8(self.tonemap)
     }
 
-    /// Like `render`, and also returns how many rays were cast.
-    pub fn render_counted(&self, camera: &Camera, width: u32, height: u32, samples: u32) -> (Vec<u8>, u64) {
-        self.image(camera, width, height, samples, true)
+    /// Like `render`, but keeps linear HDR values and counts the work done.
+    pub fn render_film(&self, camera: &Camera, width: u32, height: u32, samples: u32) -> Film {
+        self.film(camera, width, height, samples, true)
     }
 
+    #[cfg(test)]
     fn image(&self, camera: &Camera, width: u32, height: u32, samples: u32, denoised: bool) -> (Vec<u8>, u64) {
+        let film = self.film(camera, width, height, samples, denoised);
+        (film.to_rgb8(self.tonemap), film.rays)
+    }
+
+    fn film(&self, camera: &Camera, width: u32, height: u32, samples: u32, denoised: bool) -> Film {
         let forward = (camera.target - camera.eye).normalized();
         let right = cross(forward, Vec3::new(0.0, 1.0, 0.0)).normalized();
         let up = cross(right, forward);
@@ -493,6 +505,7 @@ impl Scene {
         let rows = Mutex::new(pixels.chunks_mut(width as usize));
         let done = AtomicUsize::new(0);
         let rays = AtomicU64::new(0);
+        let taken = AtomicU64::new(0);
         let threads = std::thread::available_parallelism().map_or(4, |n| n.get());
         std::thread::scope(|scope| {
             for _ in 0..threads {
@@ -509,6 +522,7 @@ impl Scene {
                         let mut sum = Vec3::ZERO;
                         let (mut albedo, mut normal) = (Vec3::ZERO, Vec3::ZERO);
                         let (mut mean, mut m2) = (0.0f32, 0.0f32);
+                        let mut used = 0;
                         for n in 0..samples {
                             let sx = ((x as f32 + rng.next()) / width as f32 * 2.0 - 1.0) * half * aspect;
                             let sy = (1.0 - (y as f32 + rng.next()) / height as f32 * 2.0) * half;
@@ -528,13 +542,21 @@ impl Scene {
                             let delta = l - mean;
                             mean += delta / (n + 1) as f32;
                             m2 += delta * (l - mean);
+                            used = n + 1;
+                            if self.noise > 0.0 && used >= 16 && used % 8 == 0 {
+                                let error = (m2 / (used - 1) as f32 / used as f32).sqrt();
+                                if error < self.noise * (mean + 0.05) {
+                                    break;
+                                }
+                            }
                         }
-                        let k = 1.0 / samples as f32;
+                        taken.fetch_add(used as u64, Ordering::Relaxed);
+                        let k = 1.0 / used.max(1) as f32;
                         row[x as usize] = Pixel {
                             colour: sum * k,
                             albedo: albedo * k,
                             normal: normal * k,
-                            variance: m2 * k / (samples.max(2) - 1) as f32,
+                            variance: m2 * k / (used.max(2) - 1) as f32,
                         };
                     }
                 });
@@ -544,15 +566,13 @@ impl Scene {
         if denoised {
             denoise::denoise(&mut pixels, width as usize, threads);
         }
-        let mut image = Vec::with_capacity(pixels.len() * 3);
-        for p in pixels {
-            for c in [p.colour.x, p.colour.y, p.colour.z] {
-                // ACES-like filmic curve, then display gamma.
-                let c = (c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14);
-                image.push((c.clamp(0.0, 1.0).powf(1.0 / 2.2) * 255.0 + 0.5) as u8);
-            }
+        Film {
+            width,
+            height,
+            pixels: pixels.into_iter().map(|p| p.colour).collect(),
+            rays: rays.into_inner(),
+            samples: taken.into_inner(),
         }
-        (image, rays.into_inner())
     }
 }
 
@@ -636,6 +656,18 @@ mod tests {
         let (a, c) = (mean(&reference), mean(&brute));
         assert!((a - c).abs() < a * 0.06, "{a} vs {c}");
         assert!(sampled < blind * 0.5, "{sampled} vs {blind}");
+    }
+
+    #[test]
+    fn adaptive_sampling_stops_early_on_smooth_pixels() {
+        let mut scene = ball(Surface::Diffuse, Vec3::new(0.5, 0.5, 0.5));
+        let full = scene.render_film(&camera(), 16, 16, 128);
+        scene.noise = 0.02;
+        let adaptive = scene.render_film(&camera(), 16, 16, 128);
+        assert_eq!(full.samples, 16 * 16 * 128);
+        assert!(adaptive.samples < full.samples / 2, "{}", adaptive.samples);
+        let mean = |f: &Film| f.pixels.iter().map(|p| p.x as f64).sum::<f64>() / f.pixels.len() as f64;
+        assert!((mean(&full) - mean(&adaptive)).abs() < mean(&full) * 0.03);
     }
 
     #[test]
