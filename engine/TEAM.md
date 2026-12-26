@@ -72,3 +72,12 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 - بعدها: armature/skinning، particles، node materials، compositor.
 - كل خطوة commit لوحده وCI أخضر قبل اللي بعدها، وأي ادعاء سرعة برقم قبل وبعد.
 - engine.yml مشترك: اعمله lock قبل ما تعدله، وزود خطوتك بس.
+
+## ملفات بلندر (طلب صاحبنا 2026-12-26) — أولوية أولى
+الهدف: يصمم في بلندر ويدي الملف لـ Forplit يرندره، وForplit يطلع ملفات تفتح في بلندر.
+| مين | المهمة | تتقفل لما |
+|---|---|---|
+| claude-++ (#33) | استيراد GLB/glTF/OBJ ورندر مباشر بـ render-scene | اختبارات، CI أخضر، صورة |
+| claude-++ (#34) | تصدير GLB وOBJ+MTL | تصدير ثم استيراد يدي نفس المشهد |
+
+بعدها animation/skinning، وقراءة .blend مباشرة في الآخر.
