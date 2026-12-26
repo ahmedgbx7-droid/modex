@@ -82,6 +82,25 @@ pub(crate) fn update_timers(bodies: &mut [RigidBody], dt: f32) {
     }
 }
 
+/// The part of a body the iterations touch, packed so they stay in cache.
+#[derive(Clone, Copy)]
+pub(crate) struct Velocity {
+    linear: Vec3,
+    angular: Vec3,
+}
+
+fn load(vel: &mut Vec<Velocity>, bodies: &[RigidBody]) {
+    vel.clear();
+    vel.extend(bodies.iter().map(|b| Velocity { linear: b.velocity, angular: b.angular_velocity }));
+}
+
+fn store(vel: &[Velocity], bodies: &mut [RigidBody]) {
+    for (b, v) in bodies.iter_mut().zip(vel) {
+        b.velocity = v.linear;
+        b.angular_velocity = v.angular;
+    }
+}
+
 pub(crate) struct Row {
     a: usize,
     b: usize,
@@ -103,21 +122,20 @@ pub(crate) struct Row {
 
 /// Speed of `b` relative to `a` along direction `k`.
 #[inline]
-fn speed_along(bodies: &[RigidBody], r: &Row, k: usize) -> f32 {
-    let (a, b) = (&bodies[r.a], &bodies[r.b]);
-    r.dir[k].dot(b.velocity - a.velocity) + b.angular_velocity.dot(r.arm_b[k])
-        - a.angular_velocity.dot(r.arm_a[k])
+fn speed_along(vel: &[Velocity], r: &Row, k: usize) -> f32 {
+    let (a, b) = (&vel[r.a], &vel[r.b]);
+    r.dir[k].dot(b.linear - a.linear) + b.angular.dot(r.arm_b[k]) - a.angular.dot(r.arm_a[k])
 }
 
 /// Apply an impulse of size `j` along direction `k`. Static sides have zero mass terms.
 #[inline]
-fn push(bodies: &mut [RigidBody], r: &Row, k: usize, j: f32) {
-    let a = &mut bodies[r.a];
-    a.velocity += r.dir[k] * (-j * r.inv_a);
-    a.angular_velocity += r.spin_a[k] * -j;
-    let b = &mut bodies[r.b];
-    b.velocity += r.dir[k] * (j * r.inv_b);
-    b.angular_velocity += r.spin_b[k] * j;
+fn push(vel: &mut [Velocity], r: &Row, k: usize, j: f32) {
+    let a = &mut vel[r.a];
+    a.linear += r.dir[k] * (-j * r.inv_a);
+    a.angular += r.spin_a[k] * -j;
+    let b = &mut vel[r.b];
+    b.linear += r.dir[k] * (j * r.inv_b);
+    b.angular += r.spin_b[k] * j;
 }
 
 pub(crate) fn solve(
@@ -129,7 +147,8 @@ pub(crate) fn solve(
     iterations: u32,
 ) {
     let active = |b: &RigidBody| !b.is_static() && !b.asleep;
-    let Scratch { contacts, rows, kept, .. } = scratch;
+    let Scratch { contacts, rows, kept, vel, .. } = scratch;
+    load(vel, bodies);
     rows.clear();
     kept.clear();
     for c in contacts.iter() {
@@ -180,7 +199,7 @@ pub(crate) fn solve(
             target: BETA / dt * (c.depth - SLOP).max(0.0),
             friction: (a.friction * b.friction).max(0.0).sqrt(),
         };
-        let speed = speed_along(bodies, &row, 0);
+        let speed = speed_along(vel, &row, 0);
         if speed < -BOUNCE_SPEED {
             row.target = row.target.max(-speed * a.restitution.max(b.restitution));
         }
@@ -189,16 +208,21 @@ pub(crate) fn solve(
     // Warm start only after every bounce speed has been measured.
     for r in rows.iter() {
         for k in 0..3 {
-            push(bodies, r, k, r.impulse[k]);
+            push(vel, r, k, r.impulse[k]);
         }
     }
     for _ in 0..iterations {
-        for joint in joints {
-            joint.solve(bodies, dt);
+        // Joints work on the bodies, so hand the velocities over and back.
+        if !joints.is_empty() {
+            store(vel, bodies);
+            for joint in joints {
+                joint.solve(bodies, dt);
+            }
+            load(vel, bodies);
         }
         for r in rows.iter_mut() {
             for k in [1, 2, 0] {
-                let speed = speed_along(bodies, r, k);
+                let speed = speed_along(vel, r, k);
                 let target = if k == 0 { r.target } else { 0.0 };
                 let mut total = r.impulse[k] + (target - speed) * r.mass[k];
                 total = if k == 0 {
@@ -209,10 +233,11 @@ pub(crate) fn solve(
                 };
                 let delta = total - r.impulse[k];
                 r.impulse[k] = total;
-                push(bodies, r, k, delta);
+                push(vel, r, k, delta);
             }
         }
     }
+    store(vel, bodies);
     kept.extend(rows.iter().map(|r| Cached {
         a: r.a,
         b: r.b,

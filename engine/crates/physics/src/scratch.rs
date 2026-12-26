@@ -48,4 +48,5 @@ pub(crate) struct Scratch {
     pub awake: Vec<bool>,
     pub rows: Vec<solver::Row>,
     pub kept: Vec<solver::Cached>,
+    pub vel: Vec<solver::Velocity>,
 }
