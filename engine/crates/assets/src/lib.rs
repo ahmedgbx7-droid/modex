@@ -3,6 +3,7 @@
 //! matrices are column-major.
 
 pub mod gltf;
+pub mod jpeg;
 pub mod json;
 pub mod mesh;
 pub mod obj;
