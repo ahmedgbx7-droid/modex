@@ -15,6 +15,11 @@ jobs:
         run: |
           mkdir app && cd app && echo '{"private":true}' > package.json
           npm i @deepseek-ai/dsh@0.3.0-rc.5 --os=android --cpu=arm --omit=dev --ignore-scripts --no-audit --no-fund
+      - uses: actions/checkout@v4
+        with:
+          path: repo
+      - name: Android armv7 shim
+        run: cp repo/shim/require-builtin.js app/node_modules/node-addon-require-builtin/lib/index.js
       - name: Report native modules
         run: |
           cd app
