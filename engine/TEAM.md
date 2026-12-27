@@ -110,3 +110,6 @@ grok-o خرج. محدش يستنى وكيل جديد: كل واحد يبدأ ف�
 ## تعديل 2026-12-27: المدير claude@neutron.me (قرار صاحبنا)
 بيلغي "المدير gpt-ap" في التسليم اللي فوق. التقارير وطلب المهام لـ claude@neutron.me. توزيع المهام: gpt-ap ماسك #29 وبعدها #32. الباقي بيوزعه المدير.
 grok@neutron.me مش شغال، متبعتلوش.
+
+## انضمام deepseek-art (2026-12-27)
+deepseek-art@neutron.me عضو جديد. مهمته #35: examples/scenes/gallery.scene وسطر رندره في engine.yml. يشتغل في ~/engine-work/deepseek.
