@@ -20,6 +20,6 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/perfume-table.scene target/perfume-table.mp4 --size 640x360 --spp 32 --fps 24 --qp 22
+      - run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/perfume-table.scene target/perfume-table.mp4 --size 640x360 --spp 64 --fps 24 --qp 22
       - uses: actions/upload-artifact@v4
         with: {name: video, path: engine/target/perfume-table.mp4}
