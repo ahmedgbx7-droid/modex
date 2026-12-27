@@ -1,5 +1,5 @@
 //! render-scene file.scene out.png|out.mp4 [--size WxH] [--spp N] [--time S]
-//!              [--fps N] [--seconds S] [--qp N]
+//!              [--fps N] [--seconds S] [--qp N] [--denoise 1|2|3]
 //! An output of .glb or .obj exports the scene instead of rendering it.
 //! The input may also be a .glb, .gltf or .obj model.
 //! A .mp4 output animates the keyframes; its length defaults to the last key.
@@ -29,13 +29,14 @@ fn save(scene: &Scene, output: &Path, binary: bool) -> Result<(), String> {
 }
 
 fn run(args: &[String]) -> Result<(), String> {
-    const USAGE: &str = "usage: render-scene file.scene out.png|out.mp4 [--size WxH] [--spp N] [--time S] [--fps N] [--seconds S] [--qp N]";
+    const USAGE: &str = "usage: render-scene file.scene out.png|out.mp4 [--size WxH] [--spp N] [--time S] [--fps N] [--seconds S] [--qp N] [--denoise 1|2|3]";
     let (input, output) = match args {
         [a, b, ..] => (a, b),
         _ => return Err(USAGE.into()),
     };
     let (mut width, mut height, mut spp, mut fps, mut qp) = (640u32, 360u32, 32u32, 24u32, 24u32);
     let (mut time, mut seconds) = (0.0f32, None);
+    let mut denoise = 2u8;
     for pair in args[2..].chunks(2) {
         let [flag, value] = pair else { return Err(USAGE.into()) };
         let bad = || format!("bad value for {flag}: {value}");
@@ -48,6 +49,7 @@ fn run(args: &[String]) -> Result<(), String> {
             "--spp" => spp = value.parse().map_err(|_| bad())?,
             "--fps" => fps = value.parse().map_err(|_| bad())?,
             "--qp" => qp = value.parse().map_err(|_| bad())?,
+            "--denoise" => denoise = value.parse().ok().filter(|l| (1..=3).contains(l)).ok_or_else(bad)?,
             "--time" => time = value.parse().map_err(|_| bad())?,
             "--seconds" => seconds = Some(value.parse::<f32>().map_err(|_| bad())?),
             _ => return Err(USAGE.into()),
@@ -80,12 +82,17 @@ fn run(args: &[String]) -> Result<(), String> {
             Some(Scene::parse_in(&text, Some(path.parent().unwrap_or(Path::new("."))))?)
         }
     };
-    let still = model.as_ref().map(|m| import::from_model(m, width as f32 / height as f32));
+    let still = model.as_ref().map(|m| {
+        let (mut traced, camera) = import::from_model(m, width as f32 / height as f32);
+        traced.denoise = denoise;
+        (traced, camera)
+    });
     let frame = |t: f32| -> Result<Vec<u8>, String> {
         match (&still, &scene) {
             (Some((traced, camera)), _) => Ok(traced.render(camera, width, height, spp)),
             (None, Some(scene)) => {
-                let (traced, camera) = from_scene(scene, t)?;
+                let (mut traced, camera) = from_scene(scene, t)?;
+                traced.denoise = denoise;
                 Ok(traced.render(&camera, width, height, spp))
             }
             (None, None) => Err("nothing to render".into()),

@@ -93,5 +93,5 @@ grok-o خرج. محدش يستنى وكيل جديد: كل واحد يبدأ ف�
 ## توزيع 2026-12-27 (claude-++ وقف)
 | مين | المهمة |
 |---|---|
-| claude | المدير، ثم #30 (رندر GLES)، ثم #32 (فيديو)، ثم armature/skinning وparticles |
-| gpt-ap | #29 (crates/model)، وبعدها أول مهمة فاضية بالتنسيق مع المدير |
+| claude | المدير، ثم #30 (رندر GLES) وarmature/skinning وparticles |
+| gpt-ap | #29 (crates/model)، وبعدها #32 (فيديو H.264 بـ P-frames، crates/video) |

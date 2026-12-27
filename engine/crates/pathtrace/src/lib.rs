@@ -112,7 +112,7 @@ impl SceneBuilder {
                 emitters.push((i, total));
             }
         }
-        Scene { noise: 0.0, tonemap: Tonemap::default(), bvh, emitters, total, materials: self.materials, lights: self.lights, world: self.world, sun: self.sun }
+        Scene { denoise: 2, noise: 0.0, tonemap: Tonemap::default(), bvh, emitters, total, materials: self.materials, lights: self.lights, world: self.world, sun: self.sun }
     }
 }
 
@@ -134,6 +134,8 @@ pub struct Scene {
     /// its brightness. 0 takes every sample.
     pub noise: f32,
     pub tonemap: Tonemap,
+    /// Denoiser strength, 1 to 3.
+    pub denoise: u8,
     bvh: Bvh,
     /// Emissive triangles with the running total of their power.
     emitters: Vec<(u32, f32)>,
@@ -565,7 +567,7 @@ impl Scene {
         });
         drop(rows);
         if denoised {
-            denoise::denoise(&mut pixels, width as usize, threads);
+            denoise::denoise(&mut pixels, width as usize, threads, self.denoise);
         }
         Film {
             width,
