@@ -1,0 +1,24 @@
+name: engine-wood
+on:
+  push:
+    branches: [engine]
+    paths: ['engine/examples/scenes/wood/**', '.github/workflows/engine-wood.yml']
+jobs:
+  render:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/wood/still.scene target/wood.png --size 1280x720 --spp 128
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wood-image
+          path: engine/target/wood.png
+      - run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/wood/turn.scene target/wood-turn.mp4 --size 848x480 --spp 24
+      - uses: actions/upload-artifact@v4
+        with:
+          name: wood-video
+          path: engine/target/wood-turn.mp4

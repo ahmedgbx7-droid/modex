@@ -1,0 +1,33 @@
+# Wooden moulding strip modelled from seven photos.
+world 0.42 0.42 0.44 0.22 0.21 0.20
+sun -0.45 0.75 0.5 1.15 1.08 0.98
+material top principled 1 1 1 0 0.45 0 1.5 0
+texture top png top.png
+material bottom principled 1 1 1 0 0.45 0 1.5 0
+texture bottom png bottom.png
+material side principled 1 1 1 0 0.45 0 1.5 0
+texture side png side.png
+material end principled 1 1 1 0 0.45 0 1.5 0
+texture end png end.png
+material floor diffuse 0.55 0.52 0.47
+material steel metal 0.62 0.60 0.55 0.3
+material hole diffuse 0.05 0.04 0.03
+mesh floor floor box 6 0.05 6 0.01
+at 0 -0.05 0
+mesh top top obj top.obj
+mesh bottom bottom obj bottom.obj
+mesh plain side obj plain.obj
+mesh mold side obj mold.obj
+mesh ends end obj ends.obj
+mesh washer steel torus 0.042 0.011
+at -0.272 0.254 0
+mesh bore hole cylinder 0.03 0.002
+at -0.272 0.252 0
+empty pivot
+at 0 0.12 0
+key 0 rot 0 0 0
+key 12 rot 0 720 0
+camera main 38 0.003 4.6
+parent pivot
+at 0 2.2 4.0
+rot -29 0 0
