@@ -1,0 +1,59 @@
+# Forplit gallery: a gold ring, clear glass, a warm glow and patterned
+# surfaces on plinths, under an open sky with a low sun.
+world 0.60 0.68 0.78 0.12 0.24 0.52
+sun -0.5 0.8 0.6 2.4 2.2 1.9
+
+# Textures: wooden deck underfoot, wood panels behind.
+material floor principled 0.92 0.90 0.86 0 0.55
+texture floor planks tile 4 4
+material wall principled 0.95 0.92 0.88 0 0.8
+texture wall wood tile 4 1
+
+# Matte plinths.
+material plinth principled 0.82 0.80 0.76 0 0.65
+
+# Metal, glass, emission and a patterned cube.
+material gold metal 0.95 0.78 0.42 0.2
+texture gold gold tile 2 2
+material glass glass 0.90 0.96 1 1.5
+material ember principled 1 0.5 0.14 0 0.45 0 1.5 6
+material mosaic principled 0.9 0.9 0.88 0 0.3
+texture mosaic checker tile 2 2
+material steel principled 0.82 0.86 0.92 1 0.2
+texture steel metal tile 2 3
+
+# Deck, backdrop wall and four plinths.
+mesh ground floor box 5 0.1 4.5 0.02
+at 0 -0.1 0
+mesh backdrop wall box 4 0.8 0.08 0.02
+at 0 0.8 -2.2
+mesh plinth_left plinth box 0.34 0.3 0.34 0.02
+at -1.5 0.3 0
+mesh plinth_mid_left plinth box 0.34 0.3 0.34 0.02
+at -0.5 0.3 0
+mesh plinth_mid_right plinth box 0.34 0.3 0.34 0.02
+at 0.5 0.3 0
+mesh plinth_right plinth box 0.34 0.3 0.34 0.02
+at 1.5 0.3 0
+
+# The pieces on show.
+mesh gold_ring gold torus 0.3 0.085
+at -1.5 0.99 0
+rot 90 25 0
+mesh glass_orb glass sphere 0.33
+at -0.5 0.93 0
+mesh ember_orb ember sphere 0.3
+at 0.5 0.9 0
+mesh mosaic_cube mosaic cube 0.26 0.26 0.26
+at 1.5 0.86 0
+rot 0 25 0
+
+# Steel pillars framing the gallery.
+mesh pillar_left steel cylinder 0.17 1
+at -2.5 1 -1.4
+mesh pillar_right steel cylinder 0.17 1
+at 2.5 1 -1.4
+
+camera main 36 0.02 4.9
+at 0 1.55 5.2
+rot -10 0 0
