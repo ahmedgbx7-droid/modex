@@ -1,13 +1,13 @@
 # Wooden moulding strip modelled from seven photos.
 world 0.42 0.42 0.44 0.22 0.21 0.20
 sun -0.45 0.75 0.5 1.15 1.08 0.98
-material top principled 1 1 1 0 0.45 0 1.5 0
+material top principled 0.72 0.70 0.72 0 0.45 0 1.5 0
 texture top png top.png
-material bottom principled 1 1 1 0 0.45 0 1.5 0
+material bottom principled 0.72 0.70 0.72 0 0.45 0 1.5 0
 texture bottom png bottom.png
-material side principled 1 1 1 0 0.45 0 1.5 0
+material side principled 0.72 0.70 0.72 0 0.45 0 1.5 0
 texture side png side.png
-material end principled 1 1 1 0 0.45 0 1.5 0
+material end principled 0.72 0.70 0.72 0 0.45 0 1.5 0
 texture end png end.png
 material floor diffuse 0.55 0.52 0.47
 material steel metal 0.62 0.60 0.55 0.3
