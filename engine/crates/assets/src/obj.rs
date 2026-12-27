@@ -149,6 +149,9 @@ pub fn parse(text: &str, dir: Option<&Path>) -> Result<Model, String> {
         }
         let m = library.get(&name).cloned().unwrap_or_default();
         parts.push(Part {
+            skin: None,
+            joints: Vec::new(),
+            weights: Vec::new(),
             mesh,
             texture: m.texture,
             normal_map: None,
@@ -161,7 +164,7 @@ pub fn parse(text: &str, dir: Option<&Path>) -> Result<Model, String> {
         });
     }
     let (min, max) = gltf::bounds(&parts).ok_or("no triangles")?;
-    Ok(Model { parts, min, max, cameras: Vec::new(), lights: Vec::new() })
+    Ok(Model { parts, min, max, cameras: Vec::new(), lights: Vec::new(), nodes: Vec::new(), skins: Vec::new(), animations: Vec::new() })
 }
 
 #[cfg(test)]

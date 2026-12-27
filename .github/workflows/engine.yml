@@ -35,6 +35,10 @@ jobs:
       - run: cargo run --release -p engine-model --example model_preview -- target/model.png 960 720 128
       - name: Render an imported glTF model
         run: cargo run --release -p engine-video --bin render-scene -- examples/models/sample.gltf target/import.png --size 640x360 --spp 64
+      - name: Render a skinned animation
+        run: |
+          cargo run --release -p engine-video --bin render-scene -- examples/models/arm.gltf target/arm.png --time 1 --size 640x360 --spp 64
+          cargo run --release -p engine-video --bin render-scene -- examples/models/arm.gltf target/arm.mp4 --size 640x360 --spp 32
       - name: Export a scene and render it back
         run: |
           cargo run --release -p engine-video --bin render-scene -- examples/scenes/textures.scene target/export.glb
@@ -48,6 +52,7 @@ jobs:
           path: |
             engine/target/studio.mp4
             engine/target/particles.mp4
+            engine/target/arm.mp4
             engine/target/physics.mp4
             engine/target/conformance
           if-no-files-found: error
@@ -65,6 +70,7 @@ jobs:
             engine/target/principled.png
             engine/target/gallery.png
             engine/target/particles.png
+            engine/target/arm.png
             engine/target/bench.png
             engine/target/bench-agx.png
             engine/target/bench.hdr

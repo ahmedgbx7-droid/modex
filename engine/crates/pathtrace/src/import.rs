@@ -17,6 +17,11 @@ fn vec(v: [f32; 3]) -> Vec3 {
 }
 
 pub fn from_model(model: &Model, aspect: f32) -> (Scene, Camera) {
+    from_model_at(model, aspect, 0.0)
+}
+
+/// The model posed at `time` seconds of its skeletal animation.
+pub fn from_model_at(model: &Model, aspect: f32, time: f32) -> (Scene, Camera) {
     let mut b = SceneBuilder::default();
     for part in &model.parts {
         let glows = part.emissive.iter().any(|&c| c > 0.0);
@@ -40,7 +45,7 @@ pub fn from_model(model: &Model, aspect: f32) -> (Scene, Camera) {
         };
         let texture = if glows { None } else { part.texture.clone() };
         let material = b.material(Material { colour, texture, surface });
-        b.add(&part.mesh, material, Vec3::ZERO);
+        b.add(&model.deformed_mesh(part, time), material, Vec3::ZERO);
     }
     let (min, max) = (vec(model.min), vec(model.max));
     let centre = (min + max) * 0.5;

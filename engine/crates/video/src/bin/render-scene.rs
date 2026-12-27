@@ -74,35 +74,29 @@ fn run(args: &[String]) -> Result<(), String> {
         let scene = Scene::parse_in(&text, Some(path.parent().unwrap_or(Path::new("."))))?;
         return save(&scene, Path::new(output), kind == "glb");
     }
-    // A model is still; a scene file may have keyframes.
-    let scene = match model {
+    // Models move by their skeleton, scene files by keyframes.
+    let scene = match &model {
         Some(_) => None,
         None => {
             let text = std::fs::read_to_string(input).map_err(|e| format!("{input}: {e}"))?;
             Some(Scene::parse_in(&text, Some(path.parent().unwrap_or(Path::new("."))))?)
         }
     };
-    let still = model.as_ref().map(|m| {
-        let (mut traced, camera) = import::from_model(m, width as f32 / height as f32);
-        traced.denoise = denoise;
-        (traced, camera)
-    });
     let frame = |t: f32| -> Result<Vec<u8>, String> {
-        match (&still, &scene) {
-            (Some((traced, camera)), _) => Ok(traced.render(camera, width, height, spp)),
-            (None, Some(scene)) => {
-                let (mut traced, camera) = from_scene(scene, t)?;
-                traced.denoise = denoise;
-                Ok(traced.render(&camera, width, height, spp))
-            }
-            (None, None) => Err("nothing to render".into()),
-        }
+        let (mut traced, camera) = match (&model, &scene) {
+            (Some(m), _) => import::from_model_at(m, width as f32 / height as f32, t),
+            (None, Some(scene)) => from_scene(scene, t)?,
+            (None, None) => return Err("nothing to render".into()),
+        };
+        traced.denoise = denoise;
+        Ok(traced.render(&camera, width, height, spp))
     };
     let data = if output.ends_with(".png") {
         png::encode(width, height, &frame(time)?)
     } else if output.ends_with(".mp4") {
         let mut encoder = Encoder::new(width, height, fps, qp)?;
         let last = scene.iter().flat_map(|s| &s.objects).flat_map(|o| &o.keys).map(|k| k.time).fold(0.0, f32::max);
+        let last = model.as_ref().map_or(last, |m| m.animated_seconds());
         let length = seconds.unwrap_or(last);
         if !(length > 0.0 && length <= 600.0) {
             return Err("nothing to animate: add keys or --seconds (up to 600)".into());
