@@ -59,6 +59,18 @@ fn catmull_clark_cube() {
 }
 
 #[test]
+fn catmull_clark_creases_keep_a_corner_sharp() {
+    let m = cube();
+    let creases = [(0, 1, 1.0), (0, 3, 1.0), (0, 4, 1.0)];
+    let sharp = m.subdivide_with_creases(&creases);
+    assert_eq!((sharp.vertices.len(), sharp.faces.len()), (26, 24));
+    assert_eq!(sharp.vertices[0], m.vertices[0]);
+
+    let soft = m.subdivide_with_creases(&[(0, 1, 0.0)]);
+    assert_eq!(soft, m.catmull_clark());
+}
+
+#[test]
 fn open_border_stays_in_its_plane() {
     let mut plane = cube();
     plane.faces = vec![vec![4, 5, 6, 7]];

@@ -136,12 +136,24 @@ impl Mesh {
 
     /// One level of Catmull-Clark. Open borders follow the cubic B-spline rule.
     pub fn catmull_clark(&self) -> Self {
+        self.catmull_clark_with_creases(&[])
+    }
+
+    /// One level of Catmull-Clark with undirected edge crease weights.
+    /// Zero is smooth and one (or more) is fully sharp.
+    pub fn catmull_clark_with_creases(&self, creases: &[(u32, u32, f32)]) -> Self {
         struct Edge {
             a: u32,
             b: u32,
             faces: u32,
             face_sum: Vec3,
         }
+        let crease_for = |a: u32, b: u32| {
+            creases
+                .iter()
+                .find(|&&(x, y, _)| (x == a && y == b) || (x == b && y == a))
+                .map_or(0.0, |&(_, _, sharpness)| sharpness.max(0.0))
+        };
         let count = self.vertices.len();
         let centres: Vec<Vec3> = self
             .faces
@@ -188,9 +200,22 @@ impl Mesh {
         }
 
         let mut vertices = Vec::with_capacity(count + centres.len() + edges.len());
+        let mut sharp_neighbours = vec![(Vec3::ZERO, 0u32, 0.0f32); count];
+        for e in &edges {
+            let sharpness = crease_for(e.a, e.b).min(1.0);
+            if sharpness == 0.0 {
+                continue;
+            }
+            for (v, other) in [(e.a, e.b), (e.b, e.a)] {
+                let entry = &mut sharp_neighbours[v as usize];
+                entry.0 += self.position(other);
+                entry.1 += 1;
+                entry.2 = entry.2.max(sharpness);
+            }
+        }
         for (i, &p) in self.vertices.iter().enumerate() {
             let n = mid_sum[i].1 as f32;
-            vertices.push(match border[i].1 {
+            let regular = match border[i].1 {
                 0 if around[i].1 > 0 => {
                     let f = around[i].0 * (1.0 / around[i].1 as f32);
                     let r = mid_sum[i].0 * (1.0 / n);
@@ -198,18 +223,25 @@ impl Mesh {
                 }
                 2 => p * 0.75 + border[i].0 * 0.125,
                 _ => p,
-            });
+            };
+            let (sharp_sum, sharp_count, sharpness) = sharp_neighbours[i];
+            if sharp_count >= 3 && sharpness >= 1.0 {
+                vertices.push(p);
+            } else if sharp_count >= 2 {
+                let sharp = p * 0.75 + sharp_sum * (0.125 / sharp_count as f32);
+                vertices.push(regular * (1.0 - sharpness) + sharp * sharpness);
+            } else {
+                vertices.push(regular);
+            }
         }
         let face_start = count as u32;
         let edge_start = face_start + centres.len() as u32;
         vertices.extend_from_slice(&centres);
         vertices.extend(edges.iter().map(|e| {
             let ends = self.position(e.a) + self.position(e.b);
-            if e.faces == 2 {
-                (ends + e.face_sum) * 0.25
-            } else {
-                ends * 0.5
-            }
+            let regular = if e.faces == 2 { (ends + e.face_sum) * 0.25 } else { ends * 0.5 };
+            let sharpness = crease_for(e.a, e.b).min(1.0);
+            regular * (1.0 - sharpness) + ends * (0.5 * sharpness)
         }));
 
         let mut faces = Vec::new();
@@ -239,6 +271,11 @@ impl Mesh {
 
     pub fn subdivide(&self, levels: u32) -> Self {
         (0..levels).fold(self.clone(), |m, _| m.catmull_clark())
+    }
+
+    /// Subdivide once while applying edge crease weights.
+    pub fn subdivide_with_creases(&self, creases: &[(u32, u32, f32)]) -> Self {
+        self.catmull_clark_with_creases(creases)
     }
 
     /// Add the reflection through the plane at zero on `axis`, welding the seam.
