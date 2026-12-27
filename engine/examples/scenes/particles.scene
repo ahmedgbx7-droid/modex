@@ -1,0 +1,30 @@
+# Two particle fountains over a dark floor.
+world 0.25 0.3 0.4 0.05 0.08 0.15
+sun 0.4 0.8 0.5 2.5 2.3 2.0
+material floor principled 0.15 0.15 0.18 0 0.35
+material gold principled 1.0 0.7 0.25 1 0.25
+material glow principled 0.2 0.6 1.0 0 0.5 0 1.5 4
+material stone principled 0.5 0.5 0.52 0 0.7
+
+mesh ground floor box 6 0.1 6 0.02
+at 0 -0.1 0
+
+mesh base stone cylinder 0.5 0.2
+at -1.1 0.2 0
+
+mesh base2 stone cylinder 0.5 0.2
+at 1.1 0.2 0
+
+empty left
+at -1.1 0.45 0
+particles gold 350 1.6 4.2 14 0.045 5
+key 0 at -1.1 0.45 0
+key 3 at -1.1 0.45 0
+
+empty right
+at 1.1 0.45 0
+particles glow 250 1.6 3.6 22 0.035 5
+
+camera cam 40 0 8
+at 0 1.9 7
+rot -7 0 0

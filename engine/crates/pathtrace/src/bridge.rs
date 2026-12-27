@@ -56,6 +56,14 @@ pub fn from_scene(source: &engine_scene::Scene, time: f32) -> Result<(Scene, Cam
             }
         }
     }
+    for p in source.particles(time) {
+        let mut mesh = engine_assets::mesh::sphere(p.radius, 6, 8);
+        for v in &mut mesh.vertices {
+            let [x, y, z] = v.position;
+            v.position = [x + p.position.x, y + p.position.y, z + p.position.z];
+        }
+        b.add(&mesh, p.material as u32, Vec3::ZERO);
+    }
     Ok((b.build(), camera.ok_or("the scene has no camera")?))
 }
 

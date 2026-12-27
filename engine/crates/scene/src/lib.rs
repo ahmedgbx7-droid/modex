@@ -19,6 +19,8 @@
 //! The lines below change the last object:
 //!   parent NAME (defined earlier)   at X Y Z   rot X Y Z (degrees)   scale X Y Z
 //!   key SECONDS at|rot|scale X Y Z [linear|bezier|constant]
+//! A particle fountain at the last object, along its local +Y:
+//!   particles MATERIAL COUNT LIFE SPEED SPREAD_DEGREES RADIUS GRAVITY
 //! The last word shapes the motion from that key to the next one (default linear).
 pub mod export;
 
@@ -30,6 +32,39 @@ use std::path::{Path, PathBuf};
 
 /// Keeps a modifier stack from exhausting a phone's memory.
 const MAX_FACES: usize = 200_000;
+/// All emitters together.
+const MAX_PARTICLES: usize = 2_000;
+
+/// Particles flow from an object in a steady loop, the same on every run.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Emitter {
+    pub object: usize,
+    pub material: usize,
+    pub count: u32,
+    /// Seconds each particle lives.
+    pub life: f32,
+    pub speed: f32,
+    /// Half angle of the cone, in degrees.
+    pub spread: f32,
+    pub radius: f32,
+    /// Downward acceleration.
+    pub gravity: f32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Particle {
+    pub position: Vec3,
+    pub radius: f32,
+    pub material: usize,
+}
+
+/// A repeatable number in 0..1.
+fn random(seed: u32) -> f32 {
+    let mut x = seed.wrapping_mul(0x9E37_79B9) ^ 0x5851_F42D;
+    x = (x ^ (x >> 16)).wrapping_mul(0x85EB_CA6B);
+    x = (x ^ (x >> 13)).wrapping_mul(0xC2B2_AE35);
+    ((x ^ (x >> 16)) >> 8) as f32 / 16_777_216.0
+}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Shading {
@@ -256,6 +291,7 @@ pub struct Scene {
     pub world: Option<[Vec3; 2]>,
     /// Direction towards the sun and its strength.
     pub sun: Option<(Vec3, Vec3)>,
+    pub emitters: Vec<Emitter>,
 }
 
 impl Scene {
@@ -281,6 +317,32 @@ impl Scene {
             next = o.parent;
         }
         n
+    }
+
+    /// Every particle alive at `time`, in world space.
+    pub fn particles(&self, time: f32) -> Vec<Particle> {
+        let mut out = Vec::new();
+        for (number, e) in self.emitters.iter().enumerate() {
+            for k in 0..e.count {
+                let age = (time - e.life * k as f32 / e.count as f32).rem_euclid(e.life);
+                let born = time - age;
+                let seed = (number as u32).wrapping_mul(100_003).wrapping_add(k);
+                // Uniform over the cap of the cone.
+                let cos = 1.0 - random(seed.wrapping_mul(2)) * (1.0 - e.spread.to_radians().cos());
+                let sin = (1.0 - cos * cos).max(0.0).sqrt();
+                let angle = random(seed.wrapping_mul(2).wrapping_add(1)) * std::f32::consts::TAU;
+                let local = Vec3::new(sin * angle.cos(), cos, sin * angle.sin());
+                let origin = self.point(e.object, born, Vec3::ZERO);
+                let direction = (self.point(e.object, born, local) - origin).normalized();
+                let fall = Vec3::new(0.0, -0.5 * e.gravity * age * age, 0.0);
+                out.push(Particle {
+                    position: origin + direction * (e.speed * age) + fall,
+                    radius: e.radius,
+                    material: e.material,
+                });
+            }
+        }
+        out
     }
 
     /// Parse a scene that loads no files.
@@ -480,6 +542,26 @@ impl Scene {
                 let key = Key { time: num(1)?, channel, value: vec(3)?, interpolation };
                 self.objects.last_mut().ok_or("no object")?.keys.push(key);
             }
+            "particles" => {
+                let name = word(1)?;
+                let material = self
+                    .materials
+                    .iter()
+                    .position(|m| m.name == name)
+                    .ok_or_else(|| format!("unknown material {name}"))?;
+                let object = self.objects.len().checked_sub(1).ok_or("no object")?;
+                let count: u32 = word(2)?.parse().map_err(|_| "bad count".to_string())?;
+                let total = self.emitters.iter().map(|e| e.count as usize).sum::<usize>();
+                if count as usize > MAX_PARTICLES - total {
+                    return Err("too many particles".into());
+                }
+                let (life, speed, spread, radius, gravity) = (num(3)?, num(4)?, num(5)?, num(6)?, num(7)?);
+                if life <= 0.0 || radius <= 0.0 {
+                    return Err("particles need a positive life and radius".into());
+                }
+                let spread = spread.clamp(0.0, 180.0);
+                self.emitters.push(Emitter { object, material, count, life, speed, spread, radius, gravity });
+            }
             other => return Err(format!("unknown statement {other}")),
         }
         Ok(())
@@ -545,7 +627,7 @@ impl Scene {
                 out += &format!("texture {} {} tile {} {}\n", m.name, t.source, t.tile[0], t.tile[1]);
             }
         }
-        for o in &self.objects {
+        for (index, o) in self.objects.iter().enumerate() {
             let name = &o.name;
             out += &match &o.kind {
                 Kind::Empty => format!("empty {name}\n"),
@@ -595,6 +677,12 @@ impl Scene {
                     Interpolation::Constant => " constant",
                 };
                 out += &format!("key {} {channel} {}{shape}\n", k.time, v(k.value));
+            }
+            for e in self.emitters.iter().filter(|e| e.object == index) {
+                out += &format!(
+                    "particles {} {} {} {} {} {} {}\n",
+                    self.materials[e.material].name, e.count, e.life, e.speed, e.spread, e.radius, e.gravity
+                );
             }
         }
         out
@@ -714,6 +802,22 @@ mod tests {
         let modes: Vec<_> = again.objects[0].keys.iter().map(|k| k.interpolation).collect();
         assert_eq!(modes, [Interpolation::Bezier, Interpolation::Constant, Interpolation::Linear]);
         assert!(Scene::parse("empty a\nkey 0 at 0 0 0 cubic").is_err());
+    }
+
+    #[test]
+    fn particles_loop_rise_and_round_trip() {
+        let text = "material m diffuse 1 1 1\nempty e\nat 0 1 0\nparticles m 50 2 3 20 0.05 1\n";
+        let s = Scene::parse(text).unwrap();
+        let now = s.particles(0.7);
+        assert_eq!(now.len(), 50);
+        assert_eq!(now, s.particles(0.7));
+        for (a, b) in now.iter().zip(s.particles(2.7)) {
+            assert!((a.position - b.position).length() < 1e-3);
+        }
+        assert!(now.iter().any(|p| p.position.y > 2.0));
+        assert_eq!(Scene::parse(&s.to_text()).unwrap().to_text(), s.to_text());
+        assert!(Scene::parse("material m diffuse 1 1 1\nparticles m 5 1 1 0 0.1 0").is_err());
+        assert!(Scene::parse("material m diffuse 1 1 1\nempty e\nparticles m 9999 1 1 0 0.1 0").is_err());
     }
 
     #[test]
