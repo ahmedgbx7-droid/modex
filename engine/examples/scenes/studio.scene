@@ -1,3 +1,5 @@
+world 0.45 0.50 0.60 0.25 0.23 0.21
+sun -0.4 0.8 0.5 2.2 2.0 1.8
 material floor diffuse 0.5 0.3 0.18
 material gold metal 0.92 0.68 0.3 0.15
 material glass glass 0.98 0.99 0.99 1.5
@@ -17,10 +19,6 @@ rot 70 0 0
 mesh cube red box 0.2 0.2 0.2 0.04
 at 0 0.2 -0.8
 rot 0 30 0
-light key 9 8 7
-at -1.5 2.5 1.5
-rot -55 -40 0
-scale 1.2 1.2 1
 camera main 32 0.02 4.3
 at 0 1.6 4
 rot -16 0 0

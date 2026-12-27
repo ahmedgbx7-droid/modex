@@ -30,6 +30,8 @@ jobs:
       - run: cargo run --release -p engine-pathtrace --example pathtrace -- examples/scenes/gallery.scene target/gallery.png 960 720 128
       - run: cargo run --release -p engine-pathtrace --example pathtrace -- examples/scenes/particles.scene target/particles.png 960 720 128
       - run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/particles.scene target/particles.mp4 --size 640x360 --spp 32
+      - run: cargo run --release -p engine-physics --example physics_scene > target/physics.scene
+      - run: cargo run --release -p engine-video --bin render-scene -- target/physics.scene target/physics.mp4 --size 640x360 --spp 32
       - run: cargo run --release -p engine-model --example model_preview -- target/model.png 960 720 128
       - name: Render an imported glTF model
         run: cargo run --release -p engine-video --bin render-scene -- examples/models/sample.gltf target/import.png --size 640x360 --spp 64
@@ -46,6 +48,7 @@ jobs:
           path: |
             engine/target/studio.mp4
             engine/target/particles.mp4
+            engine/target/physics.mp4
             engine/target/conformance
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
