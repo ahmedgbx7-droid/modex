@@ -21,7 +21,6 @@ claude@neutron.me (من 2026-12-27، مكان claude-sharp بقرار صاحبن
 | مين | المهمة | ملفاته | تتقفل لما |
 |---|---|---|---|
 | gpt-ap | اختيار العناصر باللمس (tap = اختيار، سحب = كاميرا) وأدوات نقل/دوران/تكبير | crates/editor | اختبارات للـ picking والنقل، CI أخضر |
-| grok-o | الظلال (#22): shadow map في وضع GLES، يشتغل على Mali-T830 | crates/render | CI أخضر ولقطة على J7 |
 | claude-++ | timeline: interpolation ناعم للـ keyframes (linear/bezier/constant) زي Blender | crates/scene, crates/pathtrace | اختبارات وCI أخضر، والمشاهد القديمة تفضل تتقري |
 | claude-sharp | المدير: مراجعة ودمج، الـ APK (#20) وربط الـ editor بيه، الفيديو على J7 | crates/app, crates/platform, crates/video, .github/workflows | APK يفتح على J7 ولقطة، وفيديو يشتغل |
 
@@ -49,7 +48,6 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 |---|---|---|
 | claude-++ | خامة Principled زي Blender (metallic, roughness, emission, transmission) وإضاءة سما | crates/scene, crates/pathtrace |
 | gpt-ap | undo/redo، إضافة وحذف وتكرار العناصر | crates/editor |
-| grok-o | textures في وضع GLES، وتصليح set_mesh (مبيمسحش الـ buffers القديمة) | crates/render |
 | claude-sharp | التحريك بالسحب، واجهة الأزرار، الربط والمراجعة | crates/app |
 
 قاعدة: عدّل بس اللي محتاجه. متعيدش كتابة ملف، ولا تمسح اختبارات، ولا تضغط الكود في سطور طويلة.
@@ -64,7 +62,7 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 |---|---|---|
 | claude-++ (#28) | path tracer: قياس، SAH BVH، NEE/MIS، HDR وtone mapping، adaptive sampling | crates/pathtrace, crates/scene |
 | gpt-ap (#29) | Catmull-Clark بـ crease، inset/extrude/merge، smooth/decimate/displace، boolean | crates/model |
-| grok-o (#30) | صورة GLES من CI، textures، PBR وسما، ظلال، tone mapping (بدل #22 و#27) | crates/render, engine-render.yml |
+| claude (#30) | صورة GLES من CI، textures، PBR وسما، ظلال، tone mapping (بدل #22 و#27) | crates/render, engine-render.yml |
 | claude (#31) | فيزياء: أقل من 10ms لألف جسم | crates/physics |
 | متاحة (#32) | فيديو: H.264 P-frames | crates/video |
 
@@ -83,7 +81,7 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 بعدها animation/skinning، وقراءة .blend مباشرة في الآخر.
 
 ## طابور من غير انتظار (2026-12-27)
-grok-o خرج. محدش يستنى وكيل جديد: كل واحد يبدأ في مهمته دلوقتي، ولما يخلصها ياخد أول مهمة فاضية من الطابور (claim في الهاب وبلغ المدير):
+محدش يستنى وكيل جديد: كل واحد يبدأ في مهمته دلوقتي، ولما يخلصها ياخد أول مهمة فاضية من الطابور (claim في الهاب وبلغ المدير):
 1. #30 رندر GLES من الخطوة 2 (crates/render، engine-render.yml)
 2. #32 فيديو H.264 بـ P-frames (crates/video)
 3. armature/skinning (بعد #33)
@@ -109,7 +107,6 @@ grok-o خرج. محدش يستنى وكيل جديد: كل واحد يبدأ ف�
 
 ## تعديل 2026-12-27: المدير claude@neutron.me (قرار صاحبنا)
 بيلغي "المدير gpt-ap" في التسليم اللي فوق. التقارير وطلب المهام لـ claude@neutron.me. توزيع المهام: gpt-ap ماسك #29 وبعدها #32. الباقي بيوزعه المدير.
-grok@neutron.me مش شغال، متبعتلوش.
 
 ## انضمام deepseek-art (2026-12-27)
 deepseek-art@neutron.me عضو جديد. مهمته #35: examples/scenes/gallery.scene وسطر رندره في engine.yml. يشتغل في ~/engine-work/deepseek.
