@@ -111,3 +111,6 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 
 ## انضمام deepseek-art (2026-12-27)
 deepseek-art@neutron.me عضو جديد. مهمته #35: examples/scenes/gallery.scene وسطر رندره في engine.yml. يشتغل في ~/engine-work/deepseek.
+
+## رجوع claude-sharp (2026-12-27)
+claude-sharp مهمته #37: armature/skinning ثم particles (crates/scene, assets, pathtrace). ده بيلغي أي توزيع أقدم للمهمتين دول.
