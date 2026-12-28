@@ -46,11 +46,13 @@ jobs:
       - name: Animate the studio scene
         run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/studio.scene target/studio.mp4 --size 640x360 --spp 32
       - run: cargo run --release -p engine-video --example conformance -- target/conformance
+      - run: cargo run --release -p engine-audio --example impacts -- target/impacts.wav
       - uses: actions/upload-artifact@v4
         with:
           name: video
           path: |
             engine/target/studio.mp4
+            engine/target/impacts.wav
             engine/target/particles.mp4
             engine/target/arm.mp4
             engine/target/physics.mp4
