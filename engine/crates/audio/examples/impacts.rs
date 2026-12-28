@@ -1,9 +1,9 @@
-//! `cargo run -p engine-audio --example impacts -- out.wav`: a ball hitting wood, metal, glass, stone.
+//! `cargo run -p engine-audio --example impacts -- out.wav`: a stone hitting wood, metal, glass, stone.
 use engine_audio::{wav, render, Body, Impact, Listener, Material};
 
 fn main() -> std::io::Result<()> {
     let path = std::env::args().nth(1).unwrap_or_else(|| "impacts.wav".into());
-    let ball = Body { material: Material::Rubber, size: 0.25 };
+    let ball = Body { material: Material::Stone, size: 0.25 };
     let targets = [Material::Wood, Material::Metal, Material::Glass, Material::Stone];
     let mut hits = Vec::new();
     for (i, &material) in targets.iter().enumerate() {
