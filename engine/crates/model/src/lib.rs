@@ -5,6 +5,7 @@ use std::collections::HashMap;
 mod bevel;
 mod convert;
 mod loopcut;
+mod merge;
 mod obj;
 mod select;
 mod shapes;

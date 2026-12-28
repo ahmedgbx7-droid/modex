@@ -274,3 +274,20 @@ fn fully_creased_cube_keeps_its_shape_over_levels() {
     assert!(closed(&sharp));
     assert!((volume(&sharp) - 8.0).abs() < 1e-3, "{}", volume(&sharp));
 }
+
+#[test]
+fn merge_by_distance_welds_touching_copies() {
+    let mut m = cube().array(2, Vec3::new(2.0, 0.0, 0.0));
+    assert_eq!(m.merge_by_distance(1e-4), 4);
+    assert_eq!((m.vertices.len(), m.faces.len()), (12, 12));
+}
+
+#[test]
+fn merge_by_distance_drops_collapsed_faces() {
+    let mut m = cube();
+    let mut apart = m.clone();
+    assert_eq!(apart.merge_by_distance(0.0), 0);
+    assert_eq!(apart, m);
+    m.merge_by_distance(10.0);
+    assert!(m.faces.is_empty() && m.vertices.is_empty());
+}
