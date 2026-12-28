@@ -2,7 +2,8 @@
 
 use crate::pool::pool;
 use crate::scratch::Scratch;
-use crate::{cross, Contact, Joint, RigidBody};
+use crate::events::{MAX_EVENTS, MIN_EVENT_SPEED};
+use crate::{cross, Contact, ContactEvent, Joint, RigidBody};
 use engine_core::Vec3;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -128,6 +129,9 @@ pub(crate) struct Row {
     impulse: [f32; 3],
     target: f32,
     friction: f32,
+    /// Closing speed if this pair has just been hit, else zero.
+    hit: f32,
+    slide: f32,
 }
 
 /// Speed of `b` relative to `a` along direction `k`.
@@ -275,11 +279,22 @@ pub(crate) fn solve(
             impulse,
             target: BETA / dt * (c.depth - SLOP).max(0.0),
             friction: (a.friction * b.friction).max(0.0).sqrt(),
+            hit: 0.0,
+            slide: 0.0,
         };
         // SAFETY: `vel` covers every body and only this thread is running.
         let speed = unsafe { speed_along(vel.as_mut_ptr(), &row, 0) };
         if speed < -BOUNCE_SPEED {
             row.target = row.target.max(-speed * a.restitution.max(b.restitution));
+        }
+        // A pair is heard when it starts touching, or is struck hard again.
+        let touched = cache.get(start).is_some_and(|o| (o.a, o.b) == (c.a, c.b));
+        let loud = if touched { BOUNCE_SPEED } else { MIN_EVENT_SPEED };
+        if -speed > loud {
+            row.hit = -speed;
+            // SAFETY: as above.
+            let [u, v] = [1, 2].map(|k| unsafe { speed_along(vel.as_mut_ptr(), &row, k) });
+            row.slide = (u * u + v * v).sqrt();
         }
         rows.push(row);
     }
@@ -322,6 +337,26 @@ pub(crate) fn solve(
     }));
     kept.sort_unstable_by_key(|o| (o.a, o.b));
     std::mem::swap(cache, kept);
+}
+
+/// One event for each pair that was hit in the solved step.
+pub(crate) fn report(rows: &[Row], time_s: f32, events: &mut Vec<ContactEvent>) {
+    for pair in rows.chunk_by(|x, y| (x.a, x.b) == (y.a, y.b)) {
+        let Some(hard) = pair.iter().max_by(|x, y| x.hit.total_cmp(&y.hit)) else { continue };
+        if hard.hit <= 0.0 || events.len() >= MAX_EVENTS {
+            continue;
+        }
+        let sum = pair.iter().fold(Vec3::ZERO, |sum, r| sum + r.point);
+        events.push(ContactEvent {
+            time_s,
+            position: sum * (1.0 / pair.len() as f32),
+            impulse: pair.iter().map(|r| r.impulse[0]).sum(),
+            normal_speed: hard.hit,
+            tangent_speed: hard.slide,
+            body_a: hard.a,
+            body_b: hard.b,
+        });
+    }
 }
 
 #[cfg(test)]

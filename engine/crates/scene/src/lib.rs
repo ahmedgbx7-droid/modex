@@ -23,6 +23,7 @@
 //!   particles MATERIAL COUNT LIFE SPEED SPREAD_DEGREES RADIUS GRAVITY
 //! The last word shapes the motion from that key to the next one (default linear).
 pub mod export;
+use engine_audio::{Body, Impact, Material as Sound};
 
 use engine_assets::mesh::{lathe, rounded_box, sphere, torus, MeshData};
 use engine_assets::texture::{self, TextureData};
@@ -283,6 +284,9 @@ impl Object {
     }
 }
 
+const SOUNDS: [(&str, Sound); 5] =
+    [("wood", Sound::Wood), ("metal", Sound::Metal), ("glass", Sound::Glass), ("rubber", Sound::Rubber), ("stone", Sound::Stone)];
+
 #[derive(Clone, Debug, Default)]
 pub struct Scene {
     pub materials: Vec<Material>,
@@ -292,6 +296,8 @@ pub struct Scene {
     /// Direction towards the sun and its strength.
     pub sun: Option<(Vec3, Vec3)>,
     pub emitters: Vec<Emitter>,
+    /// Collisions to be heard, as `impact` lines.
+    pub impacts: Vec<Impact>,
 }
 
 impl Scene {
@@ -562,6 +568,17 @@ impl Scene {
                 let spread = spread.clamp(0.0, 180.0);
                 self.emitters.push(Emitter { object, material, count, life, speed, spread, radius, gravity });
             }
+            // impact time x y z speed material size material size
+            "impact" => {
+                let body = |i: usize| -> Result<Body, String> {
+                    let name = word(i)?;
+                    let material = SOUNDS.iter().find(|s| s.0 == name).ok_or_else(|| format!("unknown sound {name}"))?.1;
+                    Ok(Body { material, size: num(i + 1)? })
+                };
+                let p = vec(2)?;
+                let (a, b) = (body(6)?, body(8)?);
+                self.impacts.push(Impact { time_s: num(1)?, position: [p.x, p.y, p.z], normal_speed: num(5)?, a, b });
+            }
             other => return Err(format!("unknown statement {other}")),
         }
         Ok(())
@@ -607,6 +624,11 @@ impl Scene {
     pub fn to_text(&self) -> String {
         let v = |v: Vec3| format!("{} {} {}", v.x, v.y, v.z);
         let mut out = String::new();
+        for i in &self.impacts {
+            let [x, y, z] = i.position;
+            let body = |b: Body| format!("{} {}", SOUNDS.iter().find(|s| s.1 == b.material).map_or("wood", |s| s.0), b.size);
+            out += &format!("impact {} {x} {y} {z} {} {} {}\n", i.time_s, i.normal_speed, body(i.a), body(i.b));
+        }
         if let Some([horizon, zenith]) = self.world {
             out += &format!("world {} {}\n", v(horizon), v(zenith));
         }
@@ -715,6 +737,15 @@ fn checker() -> TextureData {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn impacts_survive_a_round_trip() {
+        let text = "impact 0.5 1 2 3 4 metal 0.5 stone 5\n";
+        let scene = super::Scene::parse(text).unwrap();
+        assert_eq!(scene.impacts.len(), 1);
+        assert!(scene.to_text().starts_with(text));
+        assert!(super::Scene::parse("impact 0 0 0 0 1 lava 1 wood 1").is_err());
+    }
+
     use super::*;
 
     const TEXT: &str = "material m metal 1 0.5 0 0.3\nempty root\nat 1 0 0\nmesh ball m sphere 1\nparent root\nkey 0 at 0 0 0\nkey 2 at 0 4 0\n";

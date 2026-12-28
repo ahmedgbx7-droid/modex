@@ -8,3 +8,4 @@ license.workspace = true
 engine-core.workspace = true
 engine-assets.workspace = true
 engine-model.workspace = true
+engine-audio.workspace = true
