@@ -86,5 +86,15 @@ fn main() {
             hit.time_s, hit.normal_speed, name(hit.a.material), hit.a.size, name(hit.b.material), hit.b.size
         );
     }
+    w.flush_scrapes();
+    for event in w.take_scrapes() {
+        let sc = w.scrape(&event);
+        let [x, y, z] = sc.position;
+        let name = |m: SoundMaterial| format!("{m:?}").to_lowercase();
+        println!(
+            "scrape {:.4} {:.4} {x:.3} {y:.3} {z:.3} {:.3} {} {} {:.3} {} {:.3}",
+            sc.start_s, sc.duration_s, sc.speed, sc.rolling as u8, name(sc.a.material), sc.a.size, name(sc.b.material), sc.b.size
+        );
+    }
     println!("camera main 38 0.004 6\nat 0 2.3 5.6\nrot -15 0 0");
 }

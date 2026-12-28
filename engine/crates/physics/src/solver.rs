@@ -2,8 +2,8 @@
 
 use crate::pool::pool;
 use crate::scratch::Scratch;
-use crate::events::{MAX_EVENTS, MIN_EVENT_SPEED};
-use crate::{cross, Contact, ContactEvent, Joint, RigidBody};
+use crate::events::{MAX_EVENTS, MAX_SCRAPES, MIN_EVENT_SPEED, MIN_SCRAPE_DURATION, MIN_SCRAPE_SPEED, ROLL_SLIP_RATIO};
+use crate::{cross, Contact, ContactEvent, Joint, RigidBody, ScrapeEvent};
 use engine_core::Vec3;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
@@ -359,10 +359,143 @@ pub(crate) fn report(rows: &[Row], time_s: f32, events: &mut Vec<ContactEvent>) 
     }
 }
 
+/// A pair of bodies currently sliding or rolling together.
+struct ActiveScrape {
+    a: usize,
+    b: usize,
+    start_s: f32,
+    pos_sum: Vec3,
+    speed_sum: f32,
+    rolling_steps: u32,
+    steps: u32,
+}
+
+/// Tracks moving contacts between calls to `report_scrapes`.
+#[derive(Default)]
+pub(crate) struct ScrapeState {
+    active: Vec<ActiveScrape>,
+}
+
+fn close_scrape(s: &ActiveScrape, end_s: f32, out: &mut Vec<ScrapeEvent>) {
+    let duration = end_s - s.start_s;
+    if duration < MIN_SCRAPE_DURATION || s.steps == 0 || out.len() >= MAX_SCRAPES {
+        return;
+    }
+    out.push(ScrapeEvent {
+        start_s: s.start_s,
+        duration_s: duration,
+        position: s.pos_sum * (1.0 / s.steps as f32),
+        speed: s.speed_sum / s.steps as f32,
+        rolling: s.rolling_steps * 2 >= s.steps,
+        body_a: s.a,
+        body_b: s.b,
+    });
+}
+
+/// Slip at the contact point: the part of the relative velocity friction has
+/// not cancelled, using the velocities `solve` already wrote back to `bodies`.
+fn slip_speed(r: &Row, bodies: &[RigidBody]) -> f32 {
+    let (a, b) = (&bodies[r.a], &bodies[r.b]);
+    let rel = b.velocity - a.velocity;
+    let u = r.dir[1].dot(rel) + b.angular_velocity.dot(r.arm_b[1]) - a.angular_velocity.dot(r.arm_a[1]);
+    let v = r.dir[2].dot(rel) + b.angular_velocity.dot(r.arm_b[2]) - a.angular_velocity.dot(r.arm_a[2]);
+    (u * u + v * v).sqrt()
+}
+
+/// How fast the two bodies move across the surface by translation alone: stays
+/// large through a no-slip roll, where `slip_speed` falls to near zero.
+fn surface_speed(r: &Row, bodies: &[RigidBody]) -> f32 {
+    let rel = bodies[r.b].velocity - bodies[r.a].velocity;
+    (r.dir[1].dot(rel).powi(2) + r.dir[2].dot(rel).powi(2)).sqrt()
+}
+
+/// Closes every scrape still in progress, as of `time_s`.
+pub(crate) fn flush_scrapes(state: &mut ScrapeState, time_s: f32, out: &mut Vec<ScrapeEvent>) {
+    for s in state.active.drain(..) {
+        close_scrape(&s, time_s, out);
+    }
+}
+
+/// Moving contact (sliding or rolling) for every pair still touching, using
+/// the velocities `solve` has already written back to `bodies` this step.
+pub(crate) fn report_scrapes(rows: &[Row], bodies: &[RigidBody], time_s: f32, state: &mut ScrapeState, out: &mut Vec<ScrapeEvent>) {
+    let mut touching: Vec<(usize, usize)> = Vec::new();
+    for pair in rows.chunk_by(|x, y| (x.a, x.b) == (y.a, y.b)) {
+        let (a, b) = (pair[0].a, pair[0].b);
+        let mut position = Vec3::ZERO;
+        let (mut slip, mut speed) = (0.0f32, 0.0f32);
+        for r in pair {
+            position = position + r.point;
+            slip = slip.max(slip_speed(r, bodies));
+            speed = speed.max(surface_speed(r, bodies));
+        }
+        let speed = speed.max(slip);
+        if speed < MIN_SCRAPE_SPEED {
+            continue;
+        }
+        position = position * (1.0 / pair.len() as f32);
+        let rolling = slip < ROLL_SLIP_RATIO * speed;
+        touching.push((a, b));
+        match state.active.iter_mut().find(|s| (s.a, s.b) == (a, b)) {
+            Some(s) => {
+                s.pos_sum = s.pos_sum + position;
+                s.speed_sum += speed;
+                s.rolling_steps += rolling as u32;
+                s.steps += 1;
+            }
+            None => state.active.push(ActiveScrape {
+                a,
+                b,
+                start_s: time_s,
+                pos_sum: position,
+                speed_sum: speed,
+                rolling_steps: rolling as u32,
+                steps: 1,
+            }),
+        }
+    }
+    state.active.retain(|s| {
+        if touching.contains(&(s.a, s.b)) {
+            true
+        } else {
+            close_scrape(s, time_s, out);
+            false
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use crate::*;
     use engine_core::{EntityId, Transform, Vec3};
+
+    fn run_scrapes(w: &mut PhysicsWorld, steps: u32) -> Vec<ScrapeEvent> {
+        for _ in 0..steps {
+            w.step_fixed();
+        }
+        w.flush_scrapes();
+        w.take_scrapes()
+    }
+
+    #[test]
+    fn a_sliding_box_scrapes_without_rolling() {
+        let mut w = world();
+        let mut b = cube(0.0, 1.0);
+        b.velocity.x = 3.0;
+        w.add_body(b);
+        let scrapes = run_scrapes(&mut w, 180);
+        assert!(scrapes.iter().any(|s| !s.rolling && s.speed > 0.2), "{scrapes:?}");
+    }
+
+    #[test]
+    fn a_rolling_ball_scrapes_marked_rolling() {
+        let mut w = world();
+        let mut ball = body(0.0, 1.0, 1.0);
+        ball.velocity.x = 2.0;
+        w.add_body(ball);
+        let scrapes = run_scrapes(&mut w, 240);
+        assert!(scrapes.iter().any(|s| s.rolling && s.speed > 0.2), "{scrapes:?}");
+    }
 
     fn body(x: f32, y: f32, mass: f32) -> RigidBody {
         let mut t = Transform::identity();
