@@ -4,9 +4,9 @@ use crate::PhysicsWorld;
 use engine_core::Vec3;
 use engine_audio::{Body, Impact};
 
-/// Closing speed (m/s) below which a new touch is silent: a body resting and
-/// briefly parting gains only about one step of gravity.
-pub(crate) const MIN_EVENT_SPEED: f32 = 0.25;
+/// Closing speed (m/s) below which a new touch is silent: a body set down or
+/// briefly parting gains only about two steps of gravity.
+pub(crate) const MIN_EVENT_SPEED: f32 = 0.4;
 /// Unread events are dropped past this many.
 pub(crate) const MAX_EVENTS: usize = 4096;
 
