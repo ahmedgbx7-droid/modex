@@ -1,5 +1,5 @@
 //! `cargo run -p engine-audio --example impacts -- out.wav`: a ball hitting wood, metal, glass, stone.
-use engine_audio::{render, Body, Impact, Listener, Material, SAMPLE_RATE};
+use engine_audio::{wav, render, Body, Impact, Listener, Material};
 
 fn main() -> std::io::Result<()> {
     let path = std::env::args().nth(1).unwrap_or_else(|| "impacts.wav".into());
@@ -16,24 +16,5 @@ fn main() -> std::io::Result<()> {
     }
     let ears = Listener { position: [0.0, 0.5, 3.0], right: [1.0, 0.0, 0.0] };
     let frames = render(&hits, &ears, 7.0);
-    let data = frames.len() as u32 * 4;
-    let mut w = Vec::with_capacity(data as usize + 44);
-    w.extend_from_slice(b"RIFF");
-    w.extend_from_slice(&(36 + data).to_le_bytes());
-    w.extend_from_slice(b"WAVEfmt ");
-    w.extend_from_slice(&16u32.to_le_bytes());
-    w.extend_from_slice(&1u16.to_le_bytes());
-    w.extend_from_slice(&2u16.to_le_bytes());
-    w.extend_from_slice(&SAMPLE_RATE.to_le_bytes());
-    w.extend_from_slice(&(SAMPLE_RATE * 4).to_le_bytes());
-    w.extend_from_slice(&4u16.to_le_bytes());
-    w.extend_from_slice(&16u16.to_le_bytes());
-    w.extend_from_slice(b"data");
-    w.extend_from_slice(&data.to_le_bytes());
-    for frame in frames {
-        for s in frame {
-            w.extend_from_slice(&((s * 32767.0) as i16).to_le_bytes());
-        }
-    }
-    std::fs::write(path, w)
+    std::fs::write(path, wav::encode(&wav::pcm(&frames)))
 }

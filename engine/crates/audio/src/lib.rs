@@ -1,5 +1,7 @@
 //! Collision sound by modal synthesis. No external crates, deterministic.
 
+pub mod wav;
+
 pub const SAMPLE_RATE: u32 = 48_000;
 const SR: f32 = SAMPLE_RATE as f32;
 const TAU: f32 = std::f32::consts::TAU;

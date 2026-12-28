@@ -1,5 +1,5 @@
 //! render-scene file.scene out.png|out.mp4 [--size WxH] [--spp N] [--time S]
-//!              [--fps N] [--seconds S] [--qp N] [--denoise 1|2|3]
+//!              [--fps N] [--seconds S] [--qp N] [--denoise 1|2|3] [--audio f.wav]
 //! An output of .glb or .obj exports the scene instead of rendering it.
 //! The input may also be a .glb, .gltf or .obj model.
 //! A .mp4 output animates the keyframes; its length defaults to the last key.
@@ -37,6 +37,7 @@ fn run(args: &[String]) -> Result<(), String> {
     let (mut width, mut height, mut spp, mut fps, mut qp) = (640u32, 360u32, 32u32, 24u32, 24u32);
     let (mut time, mut seconds) = (0.0f32, None);
     let mut denoise = 2u8;
+    let mut audio = Vec::new();
     for pair in args[2..].chunks(2) {
         let [flag, value] = pair else { return Err(USAGE.into()) };
         let bad = || format!("bad value for {flag}: {value}");
@@ -50,6 +51,10 @@ fn run(args: &[String]) -> Result<(), String> {
             "--fps" => fps = value.parse().map_err(|_| bad())?,
             "--qp" => qp = value.parse().map_err(|_| bad())?,
             "--denoise" => denoise = value.parse().ok().filter(|l| (1..=3).contains(l)).ok_or_else(bad)?,
+            "--audio" => {
+                let file = std::fs::read(value).map_err(|e| format!("{value}: {e}"))?;
+                audio = engine_audio::wav::decode(&file)?;
+            }
             "--time" => time = value.parse().map_err(|_| bad())?,
             "--seconds" => seconds = Some(value.parse::<f32>().map_err(|_| bad())?),
             _ => return Err(USAGE.into()),
@@ -107,6 +112,7 @@ fn run(args: &[String]) -> Result<(), String> {
             eprint!("\rframe {}/{count}", i + 1);
         }
         eprintln!();
+        encoder.set_audio(audio);
         encoder.finish()?
     } else {
         return Err("output must end in .png or .mp4".into());

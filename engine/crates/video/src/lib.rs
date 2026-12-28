@@ -11,6 +11,7 @@ pub struct Encoder {
     coder: h264::Coder,
     fps: u32,
     samples: Vec<Vec<u8>>,
+    audio: Vec<i16>,
 }
 
 impl Encoder {
@@ -22,7 +23,7 @@ impl Encoder {
         if fps == 0 || fps > 120 {
             return Err("fps must be 1 to 120".into());
         }
-        Ok(Self { coder: h264::Coder::new(width as usize, height as usize, qp.min(51)), fps, samples: Vec::new() })
+        Ok(Self { coder: h264::Coder::new(width as usize, height as usize, qp.min(51)), fps, samples: Vec::new(), audio: Vec::new() })
     }
 
     /// Add one `width * height * 3` RGB frame. Returns what a decoder will show.
@@ -38,12 +39,17 @@ impl Encoder {
         Ok(decoded)
     }
 
+    /// Interleaved 48 kHz stereo samples, played from the first frame.
+    pub fn set_audio(&mut self, samples: Vec<i16>) {
+        self.audio = samples;
+    }
+
     pub fn finish(self) -> Result<Vec<u8>, String> {
         if self.samples.is_empty() {
             return Err("no frames".into());
         }
         let c = &self.coder;
-        Ok(mp4::write(c.width as u32, c.height as u32, self.fps, &c.sps(self.fps), &c.pps(), &self.samples))
+        Ok(mp4::write(c.width as u32, c.height as u32, self.fps, &c.sps(self.fps), &c.pps(), &self.samples, &self.audio))
     }
 }
 
@@ -83,6 +89,17 @@ mod tests {
             e.add_frame(&noise(48 * 32 * 3)).unwrap();
             let file = e.finish().unwrap();
             assert_eq!(&file[4..8], b"ftyp");
+        }
+    }
+
+    #[test]
+    fn audio_adds_a_sound_track() {
+        let mut e = Encoder::new(32, 32, 24, 30).unwrap();
+        e.add_frame(&[0; 32 * 32 * 3]).unwrap();
+        e.set_audio(vec![0x1234; 9600]);
+        let file = e.finish().unwrap();
+        for tag in [b"soun", b"sowt"] {
+            assert!(file.windows(4).any(|w| w == tag));
         }
     }
 
