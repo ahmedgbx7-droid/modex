@@ -4,7 +4,7 @@
 //! The input may also be a .glb, .gltf or .obj model.
 //! A .mp4 output animates the keyframes; its length defaults to the last key.
 use engine_assets::{gltf, obj};
-use engine_audio::{add_scrapes, render, wav, Listener};
+use engine_audio::{render, wav, Listener};
 use engine_pathtrace::{from_scene, import, png};
 use engine_scene::{export, Scene};
 use engine_video::Encoder;
@@ -37,9 +37,8 @@ fn soundtrack(scene: &Scene, seconds: f32) -> Result<Vec<i16>, String> {
     let flat = (x * x + z * z).sqrt();
     let right = if flat > 1e-4 { [-z / flat, 0.0, x / flat] } else { [1.0, 0.0, 0.0] };
     let listener = Listener { position: [eye.x, eye.y, eye.z], right };
-    let mut samples = render(&scene.impacts, &listener, seconds);
-    add_scrapes(&mut samples, &scene.scrapes, &listener);
-    Ok(wav::pcm(&samples))
+    // Scrapes are still synthesized noise, so only the recorded impacts are played for now.
+    Ok(wav::pcm(&render(&scene.impacts, &listener, seconds)))
 }
 
 fn run(args: &[String]) -> Result<(), String> {
@@ -128,7 +127,7 @@ fn run(args: &[String]) -> Result<(), String> {
         eprintln!();
         // Without --audio, the scene's own impacts are what is heard.
         match &scene {
-            Some(s) if audio.is_empty() && (!s.impacts.is_empty() || !s.scrapes.is_empty()) => audio = soundtrack(s, length)?,
+            Some(s) if audio.is_empty() && !s.impacts.is_empty() => audio = soundtrack(s, length)?,
             _ => {}
         }
         encoder.set_audio(audio);

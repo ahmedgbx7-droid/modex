@@ -368,6 +368,8 @@ struct ActiveScrape {
     speed_sum: f32,
     rolling_steps: u32,
     steps: u32,
+    /// Still touching and moving in the current step.
+    seen: bool,
 }
 
 /// Tracks moving contacts between calls to `report_scrapes`.
@@ -419,7 +421,8 @@ pub(crate) fn flush_scrapes(state: &mut ScrapeState, time_s: f32, out: &mut Vec<
 /// Moving contact (sliding or rolling) for every pair still touching, using
 /// the velocities `solve` has already written back to `bodies` this step.
 pub(crate) fn report_scrapes(rows: &[Row], bodies: &[RigidBody], time_s: f32, state: &mut ScrapeState, out: &mut Vec<ScrapeEvent>) {
-    let mut touching: Vec<(usize, usize)> = Vec::new();
+    // A flag per scrape, not a list per step: a warm step must not allocate.
+    state.active.iter_mut().for_each(|s| s.seen = false);
     for pair in rows.chunk_by(|x, y| (x.a, x.b) == (y.a, y.b)) {
         let (a, b) = (pair[0].a, pair[0].b);
         let mut position = Vec3::ZERO;
@@ -435,13 +438,13 @@ pub(crate) fn report_scrapes(rows: &[Row], bodies: &[RigidBody], time_s: f32, st
         }
         position = position * (1.0 / pair.len() as f32);
         let rolling = slip < ROLL_SLIP_RATIO * speed;
-        touching.push((a, b));
         match state.active.iter_mut().find(|s| (s.a, s.b) == (a, b)) {
             Some(s) => {
                 s.pos_sum = s.pos_sum + position;
                 s.speed_sum += speed;
                 s.rolling_steps += rolling as u32;
                 s.steps += 1;
+                s.seen = true;
             }
             None => state.active.push(ActiveScrape {
                 a,
@@ -451,11 +454,12 @@ pub(crate) fn report_scrapes(rows: &[Row], bodies: &[RigidBody], time_s: f32, st
                 speed_sum: speed,
                 rolling_steps: rolling as u32,
                 steps: 1,
+                seen: true,
             }),
         }
     }
     state.active.retain(|s| {
-        if touching.contains(&(s.a, s.b)) {
+        if s.seen {
             true
         } else {
             close_scrape(s, time_s, out);
