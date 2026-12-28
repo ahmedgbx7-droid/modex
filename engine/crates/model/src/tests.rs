@@ -265,3 +265,12 @@ fn solidify_closes_an_open_surface() {
     assert!(closed(&m));
     assert!((volume(&m) - 0.25).abs() < 1e-5);
 }
+
+#[test]
+fn fully_creased_cube_keeps_its_shape_over_levels() {
+    let m = cube();
+    let creases: Vec<_> = m.edges().iter().map(|e| (e.0, e.1, 1.0)).collect();
+    let sharp = m.subdivide_creased(3, &creases);
+    assert!(closed(&sharp));
+    assert!((volume(&sharp) - 8.0).abs() < 1e-3, "{}", volume(&sharp));
+}

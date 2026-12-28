@@ -142,6 +142,17 @@ impl Mesh {
     /// One level of Catmull-Clark with undirected edge crease weights.
     /// Zero is smooth and one (or more) is fully sharp.
     pub fn catmull_clark_with_creases(&self, creases: &[(u32, u32, f32)]) -> Self {
+        self.crease_step(creases).0
+    }
+
+    /// Several levels, the two halves of a creased edge staying creased.
+    pub fn subdivide_creased(&self, levels: u32, creases: &[(u32, u32, f32)]) -> Self {
+        let start = (self.clone(), creases.to_vec());
+        (0..levels).fold(start, |(m, c), _| m.crease_step(&c)).0
+    }
+
+    /// One level, with the creases renamed to the new mesh's edges.
+    fn crease_step(&self, creases: &[(u32, u32, f32)]) -> (Self, Vec<(u32, u32, f32)>) {
         struct Edge {
             a: u32,
             b: u32,
@@ -225,10 +236,9 @@ impl Mesh {
                 _ => p,
             };
             let (sharp_sum, sharp_count, sharpness) = sharp_neighbours[i];
-            if sharp_count >= 3 && sharpness >= 1.0 {
-                vertices.push(p);
-            } else if sharp_count >= 2 {
-                let sharp = p * 0.75 + sharp_sum * (0.125 / sharp_count as f32);
+            if sharp_count >= 2 {
+                // Two creases make a curve through the vertex, more make a corner.
+                let sharp = if sharp_count == 2 { p * 0.75 + sharp_sum * 0.125 } else { p };
                 vertices.push(regular * (1.0 - sharpness) + sharp * sharpness);
             } else {
                 vertices.push(regular);
@@ -266,7 +276,16 @@ impl Mesh {
                 }
             }
         }
-        Self { vertices, faces, uvs }
+        let mut children = Vec::new();
+        for (i, e) in edges.iter().enumerate() {
+            let sharpness = crease_for(e.a, e.b);
+            if sharpness > 0.0 {
+                let mid = edge_start + i as u32;
+                children.push((e.a, mid, sharpness));
+                children.push((mid, e.b, sharpness));
+            }
+        }
+        (Self { vertices, faces, uvs }, children)
     }
 
     pub fn subdivide(&self, levels: u32) -> Self {
