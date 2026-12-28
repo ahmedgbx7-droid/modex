@@ -1,4 +1,5 @@
-//! Collision sound by modal synthesis. No external crates, deterministic.
+//! Collision sound from real recordings (see samples/CREDITS.md); modal synthesis
+//! covers materials without one. No external crates, deterministic.
 
 pub mod wav;
 
@@ -81,7 +82,56 @@ fn spatial(l: &Listener, p: [f32; 3]) -> (f32, f32) {
     (angle.cos() * gain, angle.sin() * gain)
 }
 
+macro_rules! wav_files {
+    ($($name:literal),+) => { &[$(include_bytes!(concat!("../samples/", $name, ".wav")) as &[u8]),+] };
+}
+
+fn recordings(material: Material) -> &'static [&'static [u8]] {
+    match material {
+        Material::Wood => wav_files!("wood_hit_01", "wood_hit_02", "wood_hit_03"),
+        Material::Metal => wav_files!("metal_hit_01", "metal_hit_02", "metal_hit_03"),
+        Material::Glass => wav_files!("glass_hit_01", "glass_hit_02"),
+        Material::Stone => wav_files!("rock_hit_01"),
+        Material::Rubber => &[],
+    }
+}
+
+/// The samples of a canonical mono 16-bit WAV.
+fn mono(file: &[u8]) -> Vec<f32> {
+    let data = file.windows(4).position(|w| w == b"data").map_or(file.len(), |i| i + 8);
+    file.get(data..)
+        .unwrap_or(&[])
+        .chunks_exact(2)
+        .map(|b| i16::from_le_bytes([b[0], b[1]]) as f32 / 32768.0)
+        .collect()
+}
+
+/// Play a recording: bigger objects slower and lower, gentle hits quieter and duller.
+fn play(out: &mut [[f32; 2]], start: usize, sample: &[f32], size: f32, speed: f32, gains: (f32, f32)) {
+    let rate = (0.3 / size.clamp(0.03, 5.0)).powf(0.4).clamp(0.6, 1.7);
+    let level = 0.8 * (speed / 5.0).min(1.2);
+    let open = (speed / 3.0).clamp(0.25, 1.0);
+    let mut low = 0.0;
+    for (n, frame) in out.iter_mut().skip(start).enumerate() {
+        let at = n as f32 * rate;
+        let i = at as usize;
+        if i + 1 >= sample.len() {
+            break;
+        }
+        let s = sample[i] + (sample[i + 1] - sample[i]) * (at - i as f32);
+        low += (s - low) * open;
+        frame[0] += low * level * gains.0;
+        frame[1] += low * level * gains.1;
+    }
+}
+
 fn strike(out: &mut [[f32; 2]], start: usize, body: Body, other: Body, speed: f32, gains: (f32, f32), seed: u32) {
+    let bank = recordings(body.material);
+    if !bank.is_empty() {
+        let sample = mono(bank[(seed >> 16) as usize % bank.len()]);
+        play(out, start, &sample, body.size, speed, gains);
+        return;
+    }
     let v = body.material.voice();
     // The softer side sets the contact time; harder hits shorten it (brighter).
     let contact = v.contact.max(other.material.voice().contact) / (1.0 + 0.25 * speed);
@@ -212,7 +262,7 @@ pub fn render(impacts: &[Impact], listener: &Listener, duration_s: f32) -> Vec<[
         strike(&mut out, start, hit.a, hit.b, hit.normal_speed, gains, seed);
         strike(&mut out, start, hit.b, hit.a, hit.normal_speed, gains, seed ^ 0x5555_5555);
     }
-    reverb(&mut out, 0.18);
+    reverb(&mut out, 0.07);
     for frame in &mut out {
         frame[0] = frame[0].tanh();
         frame[1] = frame[1].tanh();
@@ -238,6 +288,15 @@ mod tests {
 
     fn crossings(s: &[[f32; 2]]) -> usize {
         s[..4800].windows(2).filter(|w| (w[0][0] < 0.0) != (w[1][0] < 0.0)).count()
+    }
+
+    #[test]
+    fn every_recording_loads() {
+        for m in [Material::Wood, Material::Metal, Material::Glass, Material::Stone] {
+            for file in recordings(m) {
+                assert!(mono(file).len() > 2_000);
+            }
+        }
     }
 
     #[test]
@@ -278,7 +337,7 @@ mod tests {
     fn scraping_is_heard_only_while_moving() {
         let s = scrape(2.0, false);
         assert!(energy(&s[..24_000], 0) > 0.0);
-        assert_eq!(energy(&s[24_000..], 0), 0.0);
+        assert_eq!(energy(&s[7_200..], 0), 0.0);
         assert_eq!(energy(&scrape(0.0, false), 0), 0.0);
     }
 
