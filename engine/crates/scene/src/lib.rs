@@ -23,7 +23,7 @@
 //!   particles MATERIAL COUNT LIFE SPEED SPREAD_DEGREES RADIUS GRAVITY
 //! The last word shapes the motion from that key to the next one (default linear).
 pub mod export;
-use engine_audio::{Body, Impact, Material as Sound};
+use engine_audio::{Body, Impact, Material as Sound, Scrape};
 
 use engine_assets::mesh::{lathe, rounded_box, sphere, torus, MeshData};
 use engine_assets::texture::{self, TextureData};
@@ -298,6 +298,8 @@ pub struct Scene {
     pub emitters: Vec<Emitter>,
     /// Collisions to be heard, as `impact` lines.
     pub impacts: Vec<Impact>,
+    /// Sliding and rolling to be heard, as `scrape` lines.
+    pub scrapes: Vec<Scrape>,
 }
 
 impl Scene {
@@ -589,6 +591,30 @@ impl Scene {
                 let (a, b) = (body(6)?, body(8)?);
                 self.impacts.push(Impact { time_s: num(1)?, position: [p.x, p.y, p.z], normal_speed: num(5)?, a, b });
             }
+            // scrape start duration x y z speed rolling material size material size
+            "scrape" => {
+                let body = |i: usize| -> Result<Body, String> {
+                    let name = word(i)?;
+                    let material = SOUNDS.iter().find(|s| s.0 == name).ok_or_else(|| format!("unknown sound {name}"))?.1;
+                    Ok(Body { material, size: num(i + 1)? })
+                };
+                let p = vec(3)?;
+                let rolling = match word(7)? {
+                    "0" => false,
+                    "1" => true,
+                    other => return Err(format!("bad rolling flag {other}")),
+                };
+                let (a, b) = (body(8)?, body(10)?);
+                self.scrapes.push(Scrape {
+                    start_s: num(1)?,
+                    duration_s: num(2)?,
+                    position: [p.x, p.y, p.z],
+                    speed: num(6)?,
+                    rolling,
+                    a,
+                    b,
+                });
+            }
             other => return Err(format!("unknown statement {other}")),
         }
         Ok(())
@@ -637,10 +663,17 @@ impl Scene {
     pub fn to_text(&self) -> String {
         let v = |v: Vec3| format!("{} {} {}", v.x, v.y, v.z);
         let mut out = String::new();
+        let body = |b: Body| format!("{} {}", SOUNDS.iter().find(|s| s.1 == b.material).map_or("wood", |s| s.0), b.size);
         for i in &self.impacts {
             let [x, y, z] = i.position;
-            let body = |b: Body| format!("{} {}", SOUNDS.iter().find(|s| s.1 == b.material).map_or("wood", |s| s.0), b.size);
             out += &format!("impact {} {x} {y} {z} {} {} {}\n", i.time_s, i.normal_speed, body(i.a), body(i.b));
+        }
+        for s in &self.scrapes {
+            let [x, y, z] = s.position;
+            out += &format!(
+                "scrape {} {} {x} {y} {z} {} {} {} {}\n",
+                s.start_s, s.duration_s, s.speed, s.rolling as u8, body(s.a), body(s.b)
+            );
         }
         if let Some([horizon, zenith]) = self.world {
             out += &format!("world {} {}\n", v(horizon), v(zenith));
@@ -768,6 +801,18 @@ mod tests {
         assert_eq!(scene.impacts.len(), 1);
         assert!(scene.to_text().starts_with(text));
         assert!(super::Scene::parse("impact 0 0 0 0 1 lava 1 wood 1").is_err());
+    }
+
+    #[test]
+    fn scrapes_survive_a_round_trip() {
+        let text = "scrape 0.5 0.2 1 2 3 1.4 1 metal 0.5 stone 5\n";
+        let scene = super::Scene::parse(text).unwrap();
+        assert_eq!(scene.scrapes.len(), 1);
+        let s = scene.scrapes[0];
+        assert_eq!((s.start_s, s.duration_s, s.speed, s.rolling), (0.5, 0.2, 1.4, true));
+        assert!(scene.to_text().contains(text));
+        assert!(super::Scene::parse("scrape 0 0.1 0 0 0 1 2 metal 1 wood 1").is_err());
+        assert!(super::Scene::parse("scrape 0 0.1 0 0 0 1 0 lava 1 wood 1").is_err());
     }
 
     use super::*;
