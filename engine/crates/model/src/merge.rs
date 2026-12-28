@@ -1,6 +1,5 @@
 //! Welding vertices that sit on top of each other.
 use crate::Mesh;
-use std::collections::HashMap;
 
 impl Mesh {
     /// Weld vertices within `distance` of an earlier one. Faces left with fewer
@@ -25,9 +24,8 @@ impl Mesh {
             }
         }
         let textured = self.has_uvs();
-        let mut used = HashMap::new();
-        let mut vertices = Vec::new();
-        let mut faces = Vec::new();
+        let mut used = vec![false; before];
+        let mut faces: Vec<Vec<u32>> = Vec::new();
         let mut uvs = Vec::new();
         for (f, face) in self.faces.iter().enumerate() {
             let mut corners: Vec<(usize, usize)> = Vec::new();
@@ -43,21 +41,22 @@ impl Mesh {
             if corners.len() < 3 {
                 continue;
             }
-            faces.push(
-                corners
-                    .iter()
-                    .map(|&(v, _)| {
-                        *used.entry(v).or_insert_with(|| {
-                            vertices.push(self.vertices[v]);
-                            vertices.len() as u32 - 1
-                        })
-                    })
-                    .collect(),
-            );
+            corners.iter().for_each(|&(v, _)| used[v] = true);
+            faces.push(corners.iter().map(|&(v, _)| v as u32).collect());
             if textured {
                 uvs.push(corners.iter().map(|&(_, c)| self.uvs[f][c]).collect());
             }
         }
+        // The survivors keep their order.
+        let mut renamed = vec![0; before];
+        let mut vertices = Vec::new();
+        for v in 0..before {
+            if used[v] {
+                renamed[v] = vertices.len() as u32;
+                vertices.push(self.vertices[v]);
+            }
+        }
+        faces.iter_mut().flatten().for_each(|v| *v = renamed[*v as usize]);
         *self = Self { vertices, faces, uvs };
         before - self.vertices.len()
     }
