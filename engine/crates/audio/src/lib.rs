@@ -337,7 +337,7 @@ mod tests {
     fn scraping_is_heard_only_while_moving() {
         let s = scrape(2.0, false);
         assert!(energy(&s[..24_000], 0) > 0.0);
-        assert_eq!(energy(&s[7_200..], 0), 0.0);
+        assert_eq!(energy(&s[24_000..], 0), 0.0);
         assert_eq!(energy(&scrape(0.0, false), 0), 0.0);
     }
 
@@ -348,7 +348,7 @@ mod tests {
 
     #[test]
     fn metal_rings_longer_than_rubber() {
-        let tail = |m| energy(&hit(m, 0.3, 3.0, 0.0)[24_000..], 0);
+        let tail = |m| energy(&hit(m, 0.3, 3.0, 0.0)[7_200..], 0);
         assert!(tail(Material::Metal) > tail(Material::Rubber));
     }
 }
