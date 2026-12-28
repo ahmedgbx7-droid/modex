@@ -46,6 +46,12 @@ jobs:
       - name: Animate the studio scene
         run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/studio.scene target/studio.mp4 --size 640x360 --spp 32
       - run: cargo run --release -p engine-video --example conformance -- target/conformance
+      - name: A reference decoder shows the same pictures
+        run: |
+          command -v ffmpeg || (sudo apt-get update -q && sudo apt-get install -qy ffmpeg)
+          for f in target/conformance/*.mp4; do
+            ffmpeg -v error -xerror -i "$f" -f rawvideo -pix_fmt yuv420p - | cmp - "${f%.mp4}.yuv"
+          done
       - run: cargo run --release -p engine-audio --example impacts -- target/impacts.wav
       - name: Video with sound, decoded by ffmpeg
         run: |

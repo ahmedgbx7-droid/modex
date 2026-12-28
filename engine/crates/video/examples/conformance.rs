@@ -16,7 +16,10 @@ fn main() {
     for qp in [0u32, 12, 24, 30, 36, 44, 51] {
         let mut encoder = Encoder::new(w, h, 24, qp).expect("encoder");
         let mut expected = Vec::new();
-        for kind in 0..6 {
+        // The last 48 frames are mostly still, with a moving square: P frames,
+        // frame_num wrapping and a second key frame.
+        for index in 0..54u32 {
+            let kind = if index < 6 { index } else { 6 };
             let mut rgb = Vec::new();
             for y in 0..h {
                 for x in 0..w {
@@ -26,7 +29,9 @@ fn main() {
                         2 => [if (x / 4 + y / 4) % 2 == 0 { 255 } else { 0 }; 3],
                         3 => [if x % 2 == 0 { 255 } else { 0 }, if y % 2 == 0 { 255 } else { 0 }, 255],
                         4 => [120 + (random() % 9) as u8, 60, (y / 16 * 40) as u8],
-                        _ => [0, 0, 0],
+                        5 => [0, 0, 0],
+                        _ if x.abs_diff(index * 3) < 12 && y.abs_diff(40) < 12 => [250, 200, 40],
+                        _ => [(x * 3) as u8, (y * 5) as u8, (x + y) as u8],
                     };
                     rgb.extend(p);
                 }

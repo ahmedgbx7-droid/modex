@@ -1,4 +1,5 @@
-//! Intra 16x16 frames: predict from decoded neighbours, transform, quantise, entropy code.
+//! Intra 16x16 key frames; P frames skip macroblocks that have not changed and code the rest intra.
+//! Every skip has a zero motion vector, so the predicted skip vector is always zero.
 //! The deblocking filter is off, so reconstruction is prediction plus residual.
 use crate::bits::Bits;
 use crate::cavlc;
@@ -180,6 +181,28 @@ impl Plane {
         }
     }
 
+    /// True when every 4x4 block of the macroblock is within `limit` (summed error) of `reference`.
+    fn unchanged(&self, reference: &[u8], x: usize, y: usize, n: usize, limit: i32) -> bool {
+        (0..n / 4).all(|by| {
+            (0..n / 4).all(|bx| {
+                let error: i32 = (0..16)
+                    .map(|i| {
+                        let at = (y + by * 4 + i / 4) * self.width + x + bx * 4 + i % 4;
+                        (self.source[at] as i32 - reference[at] as i32).abs()
+                    })
+                    .sum();
+                error <= limit
+            })
+        })
+    }
+
+    fn copy(&mut self, reference: &[u8], x: usize, y: usize, n: usize) {
+        for row in y..y + n {
+            let at = row * self.width + x;
+            self.decoded[at..at + n].copy_from_slice(&reference[at..at + n]);
+        }
+    }
+
     fn crop(&self, w: usize, h: usize) -> Vec<u8> {
         (0..h).flat_map(|y| self.decoded[y * self.width..y * self.width + w].iter().copied()).collect()
     }
@@ -265,11 +288,14 @@ pub struct Coder {
     pub width: usize,
     pub height: usize,
     qp: u32,
+    /// The last decoded picture at full macroblock size.
+    reference: Option<[Vec<u8>; 3]>,
+    frame_num: u32,
 }
 
 impl Coder {
     pub fn new(width: usize, height: usize, qp: u32) -> Self {
-        Self { width, height, qp }
+        Self { width, height, qp, reference: None, frame_num: 0 }
     }
 
     fn macroblocks(&self) -> (usize, usize) {
@@ -335,37 +361,78 @@ impl Coder {
         b.into_nal(0x68)
     }
 
-    /// Encode an IDR picture. Returns its NAL unit and the decoded picture.
-    pub fn encode(&mut self, rgb: &[u8], idr_id: u32) -> (Vec<u8>, Frame) {
+    /// Encode a key (IDR) or P picture. Returns its NAL unit and the decoded picture.
+    /// The first picture is always a key picture.
+    pub fn encode(&mut self, rgb: &[u8], idr_id: u32, key: bool) -> (Vec<u8>, Frame) {
         let (w, h) = (self.width, self.height);
         let (mw, mh) = self.macroblocks();
         let source = to_yuv(rgb, w, h);
         let mut luma = Plane::new(&source.y, w, h, mw * 16, mh * 16);
         let mut chroma = [&source.u, &source.v].map(|c| Plane::new(c, w / 2, h / 2, mw * 8, mh * 8));
+        let reference = self.reference.take().filter(|_| !key);
+        self.frame_num = if reference.is_some() { (self.frame_num + 1) % 16 } else { 0 };
 
         let mut b = Bits::default();
         b.ue(0); // first macroblock
-        b.ue(7); // I slice
+        b.ue(if reference.is_some() { 5 } else { 7 }); // P or I slice
         b.ue(0); // pps id
-        b.put(4, 0); // frame_num
-        b.ue(idr_id);
-        b.put(2, 0); // reference marking
+        b.put(4, self.frame_num);
+        if reference.is_some() {
+            b.put(3, 0); // default reference count and order, sliding window marking
+        } else {
+            b.ue(idr_id);
+            b.put(2, 0); // reference marking
+        }
         b.se(self.qp as i32 - 26);
         b.ue(1); // no deblocking
+        // Error allowed per 4x4 block before a macroblock is coded again: a quarter step per pixel.
+        let limit = (4.0 * 0.625 * 2f32.powf(self.qp as f32 / 6.0)) as i32;
+        let mut run = 0;
         for my in 0..mh {
             for mx in 0..mw {
-                self.macroblock(&mut b, &mut luma, &mut chroma, mx, my);
+                if let Some(r) = &reference {
+                    let (x, y) = (mx * 8, my * 8);
+                    if luma.unchanged(&r[0], mx * 16, my * 16, 16, limit)
+                        && chroma[0].unchanged(&r[1], x, y, 8, limit)
+                        && chroma[1].unchanged(&r[2], x, y, 8, limit)
+                    {
+                        luma.copy(&r[0], mx * 16, my * 16, 16);
+                        chroma[0].copy(&r[1], x, y, 8);
+                        chroma[1].copy(&r[2], x, y, 8);
+                        run += 1;
+                        continue;
+                    }
+                    b.ue(run);
+                    run = 0;
+                }
+                // Intra types are numbered after the five inter types in a P slice.
+                let first_type = if reference.is_some() { 5 } else { 0 };
+                self.macroblock(&mut b, &mut luma, &mut chroma, mx, my, first_type);
             }
+        }
+        if run > 0 {
+            b.ue(run);
         }
         let decoded = Frame {
             y: luma.crop(w, h),
             u: chroma[0].crop(w / 2, h / 2),
             v: chroma[1].crop(w / 2, h / 2),
         };
-        (b.into_nal(0x65), decoded)
+        let header = if reference.is_some() { 0x41 } else { 0x65 };
+        let [u, v] = chroma;
+        self.reference = Some([luma.decoded, u.decoded, v.decoded]);
+        (b.into_nal(header), decoded)
     }
 
-    fn macroblock(&self, b: &mut Bits, luma: &mut Plane, chroma: &mut [Plane; 2], mx: usize, my: usize) {
+    fn macroblock(
+        &self,
+        b: &mut Bits,
+        luma: &mut Plane,
+        chroma: &mut [Plane; 2],
+        mx: usize,
+        my: usize,
+        first_type: u32,
+    ) {
         let qp = self.qp;
         let (x, y) = (mx * 16, my * 16);
         let (mode, prediction) = predict_luma(luma, x, y);
@@ -437,7 +504,7 @@ impl Coder {
             0
         };
 
-        b.ue(1 + mode + 4 * cbp + if luma_coded { 12 } else { 0 });
+        b.ue(first_type + 1 + mode + 4 * cbp + if luma_coded { 12 } else { 0 });
         b.ue(chroma_mode);
         b.se(0); // qp delta
         let scan: [i32; 16] = std::array::from_fn(|i| dc_levels[ZIGZAG[i]]);

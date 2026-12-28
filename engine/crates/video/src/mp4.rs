@@ -1,4 +1,4 @@
-//! MP4 with a video track (all key frames) and an optional 48 kHz stereo PCM track.
+//! MP4 with a video track (key and P frames) and an optional 48 kHz stereo PCM track.
 fn boxed(kind: &[u8; 4], parts: &[&[u8]]) -> Vec<u8> {
     let size = 8 + parts.iter().map(|p| p.len()).sum::<usize>();
     let mut out = Vec::with_capacity(size);
@@ -15,7 +15,7 @@ fn words(values: &[u32]) -> Vec<u8> {
 }
 
 /// `samples` are length-prefixed NAL units; `sps` and `pps` are bare NAL units.
-pub fn write(width: u32, height: u32, fps: u32, sps: &[u8], pps: &[u8], samples: &[Vec<u8>], audio: &[i16]) -> Vec<u8> {
+pub fn write(width: u32, height: u32, fps: u32, sps: &[u8], pps: &[u8], samples: &[Vec<u8>], keys: &[u32], audio: &[i16]) -> Vec<u8> {
     const STEP: u32 = 1000;
     let count = samples.len() as u32;
     let (timescale, duration) = (fps * STEP, count * STEP);
@@ -51,6 +51,7 @@ pub fn write(width: u32, height: u32, fps: u32, sps: &[u8], pps: &[u8], samples:
     let stbl = boxed(b"stbl", &[
         &boxed(b"stsd", &[&words(&[0, 1]), &avc1]),
         &boxed(b"stts", &[&words(&[0, 1, count, STEP])]),
+        &boxed(b"stss", &[&words(&[0, keys.len() as u32]), &words(keys)]),
         &boxed(b"stsc", &[&words(&[0, 1, 1, count, 1])]),
         &boxed(b"stsz", &[&sizes]),
         // All samples form one chunk, just after ftyp and the mdat header.

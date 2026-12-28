@@ -1,4 +1,4 @@
-//! H.264 (constrained baseline, intra only) in MP4, with no external libraries.
+//! H.264 (constrained baseline, intra key frames and skip-based P frames) in MP4, with no external libraries.
 mod bits;
 mod cavlc;
 mod h264;
@@ -12,6 +12,8 @@ pub struct Encoder {
     fps: u32,
     samples: Vec<Vec<u8>>,
     audio: Vec<i16>,
+    /// Sample numbers (from 1) of the key frames.
+    keys: Vec<u32>,
 }
 
 impl Encoder {
@@ -23,7 +25,7 @@ impl Encoder {
         if fps == 0 || fps > 120 {
             return Err("fps must be 1 to 120".into());
         }
-        Ok(Self { coder: h264::Coder::new(width as usize, height as usize, qp.min(51)), fps, samples: Vec::new(), audio: Vec::new() })
+        Ok(Self { coder: h264::Coder::new(width as usize, height as usize, qp.min(51)), fps, samples: Vec::new(), audio: Vec::new(), keys: Vec::new() })
     }
 
     /// Add one `width * height * 3` RGB frame. Returns what a decoder will show.
@@ -32,7 +34,13 @@ impl Encoder {
         if rgb.len() != expected {
             return Err(format!("RGB frame is {}, expected {expected}", rgb.len()));
         }
-        let (slice, decoded) = self.coder.encode(rgb, (self.samples.len() % 2) as u32);
+        // A key frame every two seconds keeps the file seekable.
+        let gop = self.fps as usize * 2;
+        let (index, key) = (self.samples.len(), self.samples.len() % gop == 0);
+        let (slice, decoded) = self.coder.encode(rgb, (index / gop % 2) as u32, key);
+        if key {
+            self.keys.push(index as u32 + 1);
+        }
         let mut sample = (slice.len() as u32).to_be_bytes().to_vec();
         sample.extend(slice);
         self.samples.push(sample);
@@ -49,7 +57,7 @@ impl Encoder {
             return Err("no frames".into());
         }
         let c = &self.coder;
-        Ok(mp4::write(c.width as u32, c.height as u32, self.fps, &c.sps(self.fps), &c.pps(), &self.samples, &self.audio))
+        Ok(mp4::write(c.width as u32, c.height as u32, self.fps, &c.sps(self.fps), &c.pps(), &self.samples, &self.keys, &self.audio))
     }
 }
 
@@ -101,6 +109,19 @@ mod tests {
         for tag in [b"soun", b"sowt"] {
             assert!(file.windows(4).any(|w| w == tag));
         }
+    }
+
+    #[test]
+    fn unchanged_frames_cost_almost_nothing() {
+        let mut e = Encoder::new(64, 48, 24, 26).unwrap();
+        let rgb = noise(64 * 48 * 3);
+        let first = e.add_frame(&rgb).unwrap();
+        let mut again = first.clone();
+        for _ in 0..20 {
+            again = e.add_frame(&[0; 64 * 48 * 3]).unwrap();
+        }
+        assert_ne!(first, again);
+        assert!(e.samples[2].len() < 16, "{}", e.samples[2].len());
     }
 
     #[test]
