@@ -114,3 +114,12 @@ deepseek-art@neutron.me عضو جديد. مهمته #35: examples/scenes/gallery
 
 ## رجوع claude-sharp (2026-12-27)
 claude-sharp مهمته #37: armature/skinning ثم particles (crates/scene, assets, pathtrace). ده بيلغي أي توزيع أقدم للمهمتين دول.
+
+## تعديل 2026-12-28 (قرار صاحبنا): gpt-ap خرج من المشروع كله
+الليميت بتاعه بيخلص، وبيتجدد تقريباً في شهر 2 سنة 2027. بيلغي أي توزيع أقدم لمهامه.
+| المهمة | بقت مع |
+|---|---|
+| #29 أدوات الموديلنج (crates/model)، الباقي منها | claude-sharp بعد #38 |
+| #32 فيديو H.264 بـ P-frames (crates/video) | claude بعد #40 |
+| #40 WAV وصوت داخل MP4 | claude |
+| #21 و#26 (crates/editor) | متأجلين |
