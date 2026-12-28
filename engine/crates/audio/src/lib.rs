@@ -118,6 +118,69 @@ fn strike(out: &mut [[f32; 2]], start: usize, body: Body, other: Body, speed: f3
     }
 }
 
+/// A stretch of sliding or rolling contact.
+#[derive(Clone, Copy, Debug)]
+pub struct Scrape {
+    pub start_s: f32,
+    pub duration_s: f32,
+    pub position: [f32; 3],
+    /// Speed across the surface, m/s.
+    pub speed: f32,
+    /// True for rolling: smoother and quieter than sliding.
+    pub rolling: bool,
+    pub a: Body,
+    pub b: Body,
+}
+
+/// Surface roughness noise driving the resonances of both bodies; added to `out`.
+pub fn add_scrapes(out: &mut [[f32; 2]], scrapes: &[Scrape], listener: &Listener) {
+    for (i, sc) in scrapes.iter().enumerate() {
+        if sc.speed < MIN_SPEED || sc.start_s < 0.0 || sc.duration_s <= 0.0 {
+            continue;
+        }
+        let start = (sc.start_s * SR) as usize;
+        let len = (sc.duration_s * SR) as usize;
+        let fade = (len / 4).clamp(1, 480);
+        let gains = spatial(listener, sc.position);
+        let level = if sc.rolling { 0.04 } else { 0.1 } * (sc.speed / 3.0).min(1.5);
+        // Faster movement crosses more bumps per second: brighter noise.
+        let cutoff = (sc.speed * if sc.rolling { 250.0 } else { 1200.0 }).clamp(80.0, 8000.0);
+        let smooth = (-TAU * cutoff / SR).exp();
+        for (k, body) in [sc.a, sc.b].into_iter().enumerate() {
+            let v = body.material.voice();
+            let pitch = (0.3 / body.size.clamp(0.03, 5.0)).powf(0.8);
+            // (b1, b2, input gain, y1, y2) of a two-pole resonator per mode.
+            let mut modes: Vec<[f32; 5]> = v
+                .modes
+                .iter()
+                .filter(|m| v.base * pitch * m.0 < SR * 0.45)
+                .map(|&(ratio, gain, t60)| {
+                    // Contact damps the ringing, so it dies far sooner than after a hit.
+                    let r = (-6.9 / (t60.min(0.05) * SR)).exp();
+                    let w = TAU * v.base * pitch * ratio / SR;
+                    [2.0 * r * w.cos(), -r * r, gain * (1.0 - r) * w.sin() * 4.0, 0.0, 0.0]
+                })
+                .collect();
+            let mut rng = (i as u32).wrapping_mul(0x9E37_79B9).wrapping_add(k as u32) | 1;
+            let mut low = 0.0f32;
+            for (n, frame) in out.iter_mut().skip(start).take(len).enumerate() {
+                low = low * smooth + noise(&mut rng) * (1.0 - smooth);
+                let mut s = low * v.noise;
+                for m in &mut modes {
+                    let y = m[0] * m[3] + m[1] * m[4] + m[2] * low;
+                    m[4] = m[3];
+                    m[3] = y;
+                    s += y;
+                }
+                let envelope = (n.min(len - 1 - n) as f32 / fade as f32).min(1.0);
+                let s = s * level * envelope;
+                frame[0] = (frame[0] + s * gains.0).clamp(-1.0, 1.0);
+                frame[1] = (frame[1] + s * gains.1).clamp(-1.0, 1.0);
+            }
+        }
+    }
+}
+
 /// Small room: four damped combs per channel.
 fn reverb(buf: &mut [[f32; 2]], wet: f32) {
     let dry: Vec<f32> = buf.iter().map(|f| (f[0] + f[1]) * 0.5).collect();
@@ -201,6 +264,27 @@ mod tests {
     fn pans_to_the_side() {
         let s = hit(Material::Glass, 0.2, 2.0, 3.0);
         assert!(energy(&s, 1) > energy(&s, 0));
+    }
+
+    fn scrape(speed: f32, rolling: bool) -> Vec<[f32; 2]> {
+        let body = Body { material: Material::Wood, size: 0.3 };
+        let sc = Scrape { start_s: 0.0, duration_s: 0.5, position: [0.0; 3], speed, rolling, a: body, b: body };
+        let mut out = vec![[0.0; 2]; 48_000];
+        add_scrapes(&mut out, &[sc], &EARS);
+        out
+    }
+
+    #[test]
+    fn scraping_is_heard_only_while_moving() {
+        let s = scrape(2.0, false);
+        assert!(energy(&s[..24_000], 0) > 0.0);
+        assert_eq!(energy(&s[24_000..], 0), 0.0);
+        assert_eq!(energy(&scrape(0.0, false), 0), 0.0);
+    }
+
+    #[test]
+    fn rolling_is_quieter_than_sliding() {
+        assert!(energy(&scrape(2.0, true), 0) < energy(&scrape(2.0, false), 0));
     }
 
     #[test]
