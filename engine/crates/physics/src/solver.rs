@@ -373,9 +373,15 @@ struct ActiveScrape {
 }
 
 /// Tracks moving contacts between calls to `report_scrapes`.
-#[derive(Default)]
 pub(crate) struct ScrapeState {
     active: Vec<ActiveScrape>,
+}
+
+/// Room for the moving pairs of a sizeable scene, taken once rather than mid-step.
+impl Default for ScrapeState {
+    fn default() -> Self {
+        Self { active: Vec::with_capacity(1024) }
+    }
 }
 
 fn close_scrape(s: &ActiveScrape, end_s: f32, out: &mut Vec<ScrapeEvent>) {
