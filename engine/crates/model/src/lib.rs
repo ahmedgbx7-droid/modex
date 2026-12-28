@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 mod bevel;
 mod convert;
+mod deform;
 mod loopcut;
 mod merge;
 mod obj;
@@ -38,6 +39,9 @@ pub enum Modifier {
     Array { count: u32, offset: Vec3 },
     Subdivide { levels: u32 },
     Solidify { thickness: f32 },
+    Smooth { factor: f32, iterations: u32 },
+    Decimate { ratio: f32 },
+    Displace { strength: f32, scale: f32 },
 }
 
 /// Vertices closer than this to the mirror plane are welded to it.
@@ -368,6 +372,9 @@ impl Mesh {
             Modifier::Array { count, offset } => m.array(count, offset),
             Modifier::Subdivide { levels } => m.subdivide(levels),
             Modifier::Solidify { thickness } => m.solidify(thickness),
+            Modifier::Smooth { factor, iterations } => m.smooth(factor, iterations),
+            Modifier::Decimate { ratio } => m.decimate(ratio),
+            Modifier::Displace { strength, scale } => m.displace(strength, scale),
         })
     }
 }

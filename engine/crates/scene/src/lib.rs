@@ -532,6 +532,16 @@ impl Scene {
             "solidify" => {
                 self.modifier(Modifier::Solidify { thickness: num(1)? })?;
             }
+            "smooth" => {
+                let iterations = word(2)?.parse().map_err(|_| "bad iterations".to_string())?;
+                self.modifier(Modifier::Smooth { factor: num(1)?, iterations })?;
+            }
+            "decimate" => {
+                self.modifier(Modifier::Decimate { ratio: num(1)? })?;
+            }
+            "displace" => {
+                self.modifier(Modifier::Displace { strength: num(1)?, scale: num(2)? })?;
+            }
             "key" => {
                 let channel = match word(2)? {
                     "at" => Channel::Position,
@@ -597,6 +607,9 @@ impl Scene {
                 Modifier::Array { count, .. } => (count as usize).max(1),
                 Modifier::Subdivide { levels } => 4usize.saturating_pow(levels),
                 Modifier::Solidify { .. } => 6,
+                // Decimating splits faces into triangles first.
+                Modifier::Decimate { .. } => 2,
+                Modifier::Smooth { .. } | Modifier::Displace { .. } => 1,
             };
             faces = faces.saturating_mul(factor);
         }
@@ -685,6 +698,9 @@ impl Scene {
                     Modifier::Array { count, offset } => format!("array {count} {}\n", v(offset)),
                     Modifier::Subdivide { levels } => format!("subdivide {levels}\n"),
                     Modifier::Solidify { thickness } => format!("solidify {thickness}\n"),
+                    Modifier::Smooth { factor, iterations } => format!("smooth {factor} {iterations}\n"),
+                    Modifier::Decimate { ratio } => format!("decimate {ratio}\n"),
+                    Modifier::Displace { strength, scale } => format!("displace {strength} {scale}\n"),
                 };
             }
             for k in &o.keys {
@@ -737,6 +753,14 @@ fn checker() -> TextureData {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn deform_modifiers_survive_a_round_trip() {
+        let text = "material m diffuse 1 1 1\nmesh a m sphere 1\nsmooth 0.5 2\ndecimate 0.5\ndisplace 0.1 3\n";
+        let scene = super::Scene::parse(text).unwrap();
+        let written = scene.to_text();
+        assert!(written.contains("smooth 0.5 2\ndecimate 0.5\ndisplace 0.1 3\n"), "{written}");
+    }
+
     #[test]
     fn impacts_survive_a_round_trip() {
         let text = "impact 0.5 1 2 3 4 metal 0.5 stone 5\n";

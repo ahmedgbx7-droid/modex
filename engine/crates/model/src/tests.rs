@@ -291,3 +291,41 @@ fn merge_by_distance_drops_collapsed_faces() {
     m.merge_by_distance(10.0);
     assert!(m.faces.is_empty() && m.vertices.is_empty());
 }
+
+#[test]
+fn smooth_shrinks_a_solid_and_keeps_a_plane_flat() {
+    let m = cube().subdivide(2);
+    let s = m.smooth(0.5, 5);
+    assert!(closed(&s) && volume(&s) < volume(&m) && volume(&s) > 0.0);
+    assert_eq!(m.smooth(0.0, 5), m);
+    let mut plane = cube();
+    plane.faces = vec![plane.faces[2].clone()];
+    let level = plane.vertices[plane.faces[0][0] as usize].y;
+    let flat = plane.subdivide(2);
+    assert!(flat.smooth(1.0, 3).faces.iter().flatten().all(|&i| (flat.smooth(1.0, 3).vertices[i as usize].y - level).abs() < 1e-5));
+}
+
+#[test]
+fn displace_is_repeatable_and_bounded() {
+    let m = cube().subdivide(3);
+    let d = m.displace(0.1, 4.0);
+    assert!(closed(&d));
+    assert_eq!(d, m.displace(0.1, 4.0));
+    assert!(m.vertices.iter().zip(&d.vertices).all(|(a, b)| (*a - *b).length() <= 0.1001));
+    assert!(d != m);
+    assert_eq!(m.displace(0.0, 4.0), m);
+    assert!(volume(&m.displace(0.1, 0.0)) > volume(&m));
+}
+
+#[test]
+fn decimate_keeps_a_closed_shape() {
+    let m = Mesh::uv_sphere(1.0, 24, 32);
+    let triangles: usize = m.faces.iter().map(|f| f.len() - 2).sum();
+    let d = m.decimate(0.4);
+    assert!(closed(&d));
+    assert!(d.faces.len() <= triangles / 2, "{} of {triangles}", d.faces.len());
+    assert!((volume(&d) - volume(&m)).abs() < volume(&m) * 0.1);
+    assert_eq!(m.decimate(1.0), m);
+    let least = cube().decimate(0.0);
+    assert!(closed(&least) && least.faces.len() >= 4);
+}
