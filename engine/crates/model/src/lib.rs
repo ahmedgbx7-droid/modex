@@ -3,6 +3,7 @@ use engine_core::{cross, Vec3};
 use std::collections::HashMap;
 
 mod bevel;
+mod boolean;
 mod convert;
 mod deform;
 mod loopcut;
@@ -14,6 +15,7 @@ mod unwrap;
 #[cfg(test)]
 mod tests;
 
+pub use boolean::Boolean;
 pub use select::{Edge, Hit, Selection};
 
 #[derive(Clone, Debug, Default, PartialEq)]

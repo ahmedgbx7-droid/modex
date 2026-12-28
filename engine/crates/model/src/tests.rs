@@ -329,3 +329,59 @@ fn decimate_keeps_a_closed_shape() {
     let least = cube().decimate(0.0);
     assert!(closed(&least) && least.faces.len() >= 4);
 }
+
+fn moved(x: f32, y: f32, z: f32) -> Mesh {
+    let mut m = cube();
+    m.vertices.iter_mut().for_each(|p| *p += Vec3::new(x, y, z));
+    m
+}
+
+fn combine(other: &Mesh, operation: Boolean) -> Mesh {
+    cube().boolean(other, operation).unwrap()
+}
+
+fn check(m: &Mesh, expected: f32) {
+    assert!(closed(m), "open: {} faces", m.faces.len());
+    assert!((volume(m) - expected).abs() < 1e-2, "volume {} not {expected}", volume(m));
+}
+
+#[test]
+fn boolean_overlapping_corners() {
+    let other = moved(1.0, 1.0, 1.0);
+    check(&combine(&other, Boolean::Union), 15.0);
+    check(&combine(&other, Boolean::Difference), 7.0);
+    check(&combine(&other, Boolean::Intersect), 1.0);
+}
+
+#[test]
+fn boolean_coplanar_and_touching_faces() {
+    let half = moved(1.0, 0.0, 0.0);
+    check(&combine(&half, Boolean::Union), 12.0);
+    check(&combine(&half, Boolean::Difference), 4.0);
+    check(&combine(&half, Boolean::Intersect), 4.0);
+    check(&combine(&moved(2.0, 0.0, 0.0), Boolean::Union), 16.0);
+}
+
+#[test]
+fn boolean_identical_disjoint_and_contained() {
+    check(&combine(&cube(), Boolean::Union), 8.0);
+    check(&combine(&cube(), Boolean::Intersect), 8.0);
+    assert!(volume(&combine(&cube(), Boolean::Difference)).abs() < 1e-3);
+    let far = moved(5.0, 0.0, 0.0);
+    check(&combine(&far, Boolean::Union), 16.0);
+    check(&combine(&far, Boolean::Difference), 8.0);
+    assert!(combine(&far, Boolean::Intersect).faces.is_empty());
+    let small = Mesh::cube(Vec3::new(0.5, 0.5, 0.5));
+    check(&combine(&small, Boolean::Difference), 7.0);
+    check(&combine(&small, Boolean::Intersect), 1.0);
+    assert!(cube().boolean(&Mesh::default(), Boolean::Union).is_err());
+}
+
+#[test]
+fn boolean_cuts_a_sphere_from_a_cube() {
+    let ball = Mesh::uv_sphere(1.3, 12, 16);
+    let cut = combine(&ball, Boolean::Difference);
+    let kept = combine(&ball, Boolean::Intersect);
+    assert!((volume(&cut) + volume(&kept) - 8.0).abs() < 0.05);
+    assert!(volume(&cut) > 0.5 && volume(&kept) > 4.0);
+}

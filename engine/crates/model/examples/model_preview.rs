@@ -4,7 +4,7 @@
 use engine_assets::mesh::rounded_box;
 use engine_assets::texture::TextureData;
 use engine_core::Vec3;
-use engine_model::{Edge, Mesh};
+use engine_model::{Boolean, Edge, Mesh};
 use engine_pathtrace::{png, Camera, Light, Material, SceneBuilder, Surface};
 
 fn main() {
@@ -55,6 +55,17 @@ fn main() {
     let checker = TextureData { width: size, height: size, rgba };
     let checked = b.material(Material { colour: v(1.0, 1.0, 1.0), texture: Some(checker), surface: Surface::Diffuse });
     b.add(&boxed.to_mesh_data(false), checked, v(1.25, 0.4, 1.3));
+
+    // Back row: a ball cut from a cube, then smooth, displace and decimate.
+    let ball = Mesh::uv_sphere(0.56, 16, 24);
+    let cut = Mesh::cube(v(0.45, 0.45, 0.45)).boolean(&ball, Boolean::Difference).expect("boolean");
+    b.add(&cut.to_mesh_data(false), red, v(-1.9, 0.45, -1.4));
+    let soft = Mesh::cube(v(0.45, 0.45, 0.45)).subdivide(2).smooth(0.5, 3);
+    b.add(&soft.to_mesh_data(true), gold, v(-0.65, 0.45, -1.4));
+    let rough = Mesh::uv_sphere(0.45, 48, 64).displace(0.07, 7.0);
+    b.add(&rough.to_mesh_data(true), red, v(0.65, 0.45, -1.4));
+    let low = Mesh::uv_sphere(0.45, 24, 32).decimate(0.15);
+    b.add(&low.to_mesh_data(false), gold, v(1.9, 0.45, -1.4));
 
     b.lights.push(Light { corner: v(-2.4, 2.6, 0.4), u: v(0.9, 0.5, 0.9), v: v(0.0, -0.2, 1.0), emission: v(9.0, 8.2, 7.2) });
     b.lights.push(Light { corner: v(-0.8, 3.0, 0.8), u: v(1.6, 0.0, 0.0), v: v(0.0, 0.0, 0.9), emission: v(3.0, 2.9, 2.8) });
