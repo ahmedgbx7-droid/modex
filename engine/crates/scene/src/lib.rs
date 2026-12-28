@@ -755,7 +755,7 @@ fn checker() -> TextureData {
 mod tests {
     #[test]
     fn deform_modifiers_survive_a_round_trip() {
-        let text = "material m diffuse 1 1 1\nmesh a m sphere 1\nsmooth 0.5 2\ndecimate 0.5\ndisplace 0.1 3\n";
+        let text = "material m diffuse 1 1 1\nmesh a m cube 1 1 1\nsmooth 0.5 2\ndecimate 0.5\ndisplace 0.1 3\n";
         let scene = super::Scene::parse(text).unwrap();
         let written = scene.to_text();
         assert!(written.contains("smooth 0.5 2\ndecimate 0.5\ndisplace 0.1 3\n"), "{written}");
