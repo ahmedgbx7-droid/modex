@@ -249,20 +249,49 @@ fn reverb(buf: &mut [[f32; 2]], wet: f32) {
     }
 }
 
+/// Hits closer together than this are heard as one: the strongest.
+const GAP_S: f32 = 0.12;
+
+fn audible(impacts: &[Impact]) -> Vec<&Impact> {
+    let mut by_strength: Vec<&Impact> =
+        impacts.iter().filter(|h| h.normal_speed >= MIN_SPEED && h.time_s >= 0.0).collect();
+    by_strength.sort_by(|a, b| b.normal_speed.total_cmp(&a.normal_speed));
+    let mut kept: Vec<&Impact> = Vec::new();
+    for hit in by_strength {
+        if kept.iter().all(|k| (k.time_s - hit.time_s).abs() >= GAP_S) {
+            kept.push(hit);
+        }
+    }
+    kept
+}
+
+/// One collision makes one sound. Stone is the ground, so the other body speaks;
+/// otherwise the larger body, which carries more of the noise.
+fn voice_of(hit: &Impact) -> (Body, Body) {
+    let (a, b) = (hit.a, hit.b);
+    let first = match (a.material == Material::Stone, b.material == Material::Stone) {
+        (false, true) => true,
+        (true, false) => false,
+        _ => a.size >= b.size,
+    };
+    if first {
+        (a, b)
+    } else {
+        (b, a)
+    }
+}
+
 /// Mix all impacts into stereo frames covering `duration_s`.
 pub fn render(impacts: &[Impact], listener: &Listener, duration_s: f32) -> Vec<[f32; 2]> {
     let mut out = vec![[0.0f32; 2]; (duration_s.max(0.0) * SR) as usize];
-    for (i, hit) in impacts.iter().enumerate() {
-        if hit.normal_speed < MIN_SPEED || hit.time_s < 0.0 {
-            continue;
-        }
+    for hit in audible(impacts) {
         let start = (hit.time_s * SR) as usize;
         let gains = spatial(listener, hit.position);
-        let seed = (i as u32).wrapping_mul(0x9E37_79B9);
-        strike(&mut out, start, hit.a, hit.b, hit.normal_speed, gains, seed);
-        strike(&mut out, start, hit.b, hit.a, hit.normal_speed, gains, seed ^ 0x5555_5555);
+        let (body, other) = voice_of(hit);
+        // The same object always sounds the same.
+        strike(&mut out, start, body, other, hit.normal_speed, gains, body.size.to_bits());
     }
-    reverb(&mut out, 0.07);
+    reverb(&mut out, 0.03);
     for frame in &mut out {
         frame[0] = frame[0].tanh();
         frame[1] = frame[1].tanh();
@@ -297,6 +326,15 @@ mod tests {
                 assert!(mono(file).len() > 2_000);
             }
         }
+    }
+
+    #[test]
+    fn a_cluster_of_hits_is_one_sound() {
+        let body = Body { material: Material::Wood, size: 0.3 };
+        let at = |time_s, normal_speed| Impact { time_s, position: [0.0; 3], normal_speed, a: body, b: body };
+        let one = render(&[at(0.0, 3.0)], &EARS, 1.0);
+        let many = render(&[at(0.0, 3.0), at(0.02, 2.0), at(0.05, 1.0)], &EARS, 1.0);
+        assert_eq!(one, many);
     }
 
     #[test]
