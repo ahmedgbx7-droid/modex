@@ -152,9 +152,10 @@ mod tests {
             if let Some(k) = kbps {
                 e.set_bitrate(k);
             }
-            for _ in 0..24 {
-                e.add_frame(&noise(64 * 48 * 3)).unwrap();
-                e.add_frame(&[90; 64 * 48 * 3]).unwrap();
+            // Two unrelated pictures in turn, so every P picture is over budget.
+            let both = noise(64 * 48 * 3 * 2);
+            for i in 0..40 {
+                e.add_frame(&both[i % 2 * 64 * 48 * 3..][..64 * 48 * 3]).unwrap();
             }
             e.finish().unwrap().len()
         };
