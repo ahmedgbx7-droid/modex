@@ -1,5 +1,4 @@
-//! Intra 16x16 key frames; P frames skip macroblocks that have not changed and code the rest intra.
-//! Every skip has a zero motion vector, so the predicted skip vector is always zero.
+//! Intra 16x16 key frames; P frames skip, motion compensate (whole-pixel 16x16 vectors) or code intra.
 //! The deblocking filter is off, so reconstruction is prediction plus residual.
 use crate::bits::Bits;
 use crate::cavlc;
@@ -181,25 +180,14 @@ impl Plane {
         }
     }
 
-    /// True when every 4x4 block of the macroblock is within `limit` (summed error) of `reference`.
-    fn unchanged(&self, reference: &[u8], x: usize, y: usize, n: usize, limit: i32) -> bool {
-        (0..n / 4).all(|by| {
-            (0..n / 4).all(|bx| {
-                let error: i32 = (0..16)
-                    .map(|i| {
-                        let at = (y + by * 4 + i / 4) * self.width + x + bx * 4 + i % 4;
-                        (self.source[at] as i32 - reference[at] as i32).abs()
-                    })
-                    .sum();
-                error <= limit
-            })
-        })
+    /// True when every 4x4 block of the macroblock is within `limit` (summed error) of `p`.
+    fn unchanged(&self, p: &[i32], x: usize, y: usize, n: usize, limit: i32) -> bool {
+        (0..n / 4).all(|by| (0..n / 4).all(|bx| self.residual(x, y, n, p, bx, by).iter().map(|d| d.abs()).sum::<i32>() <= limit))
     }
 
-    fn copy(&mut self, reference: &[u8], x: usize, y: usize, n: usize) {
-        for row in y..y + n {
-            let at = row * self.width + x;
-            self.decoded[at..at + n].copy_from_slice(&reference[at..at + n]);
+    fn copy(&mut self, p: &[i32], x: usize, y: usize, n: usize) {
+        for (i, &v) in p.iter().enumerate() {
+            self.decoded[(y + i / n) * self.width + x + i % n] = v as u8;
         }
     }
 
@@ -261,11 +249,11 @@ fn predict_chroma(p: &Plane, x: usize, y: usize, mode: u32) -> Option<Vec<i32>> 
 }
 
 /// AC levels in scan order (positions 1 to 15) and their reconstruction scale.
-fn ac_levels(w: &[i32; 16], qp: u32) -> [i32; 15] {
+fn ac_levels(w: &[i32; 16], qp: u32, rounding: i32) -> [i32; 15] {
     let (m, shift) = ((qp % 6) as usize, 15 + qp / 6);
     std::array::from_fn(|k| {
         let i = ZIGZAG[k + 1];
-        quantise(w[i], MF[m][class(i)], (1 << shift) / 3, shift)
+        quantise(w[i], MF[m][class(i)], (1 << shift) / rounding, shift)
     })
 }
 
@@ -284,6 +272,183 @@ fn count(levels: &[i32]) -> u8 {
     levels.iter().filter(|&&l| l != 0).count() as u8
 }
 
+/// coded_block_pattern of an inter macroblock, indexed by its code number (table 9-4).
+const INTER_CBP: [u32; 48] = [
+    0, 16, 1, 2, 4, 8, 32, 3, 5, 10, 12, 15, 47, 7, 11, 13, 14, 6, 9, 31, 35, 37, 42, 44, 33, 34, 36, 40, 39, 43, 45,
+    46, 17, 18, 20, 24, 19, 21, 26, 28, 23, 27, 29, 30, 22, 25, 38, 41,
+];
+/// Longest motion vector searched, in whole luma pixels.
+const RANGE: i32 = 32;
+
+/// A motion vector in whole luma pixels.
+type Vector = [i32; 2];
+
+/// The `n` by `n` block at (x, y) moved by `v`, given in 1/`frac` pixels (1 or 2).
+/// Outside the picture the edge pixels repeat, as in the decoder.
+fn motion_block(reference: &[u8], width: usize, x: usize, y: usize, n: usize, v: Vector, frac: i32) -> Vec<i32> {
+    let height = reference.len() / width;
+    let at = |px: i32, py: i32| {
+        reference[py.clamp(0, height as i32 - 1) as usize * width + px.clamp(0, width as i32 - 1) as usize] as i32
+    };
+    let (ix, iy) = (v[0].div_euclid(frac), v[1].div_euclid(frac));
+    let (fx, fy) = (v[0].rem_euclid(frac) * 8 / frac, v[1].rem_euclid(frac) * 8 / frac);
+    (0..n * n)
+        .map(|i| {
+            let (px, py) = ((x + i % n) as i32 + ix, (y + i / n) as i32 + iy);
+            ((8 - fx) * (8 - fy) * at(px, py)
+                + fx * (8 - fy) * at(px + 1, py)
+                + (8 - fx) * fy * at(px, py + 1)
+                + fx * fy * at(px + 1, py + 1)
+                + 32)
+                >> 6
+        })
+        .collect()
+}
+
+/// Neighbour A, B or C: `None` outside the picture, `Some(None)` when it is intra.
+type Neighbour = Option<Option<Vector>>;
+
+fn neighbours(motion: &[Option<Vector>], mw: usize, mx: usize, my: usize) -> [Neighbour; 3] {
+    let a = (mx > 0).then(|| motion[my * mw + mx - 1]);
+    let b = (my > 0).then(|| motion[(my - 1) * mw + mx]);
+    let c = if my > 0 && mx + 1 < mw {
+        Some(motion[(my - 1) * mw + mx + 1])
+    } else {
+        (my > 0 && mx > 0).then(|| motion[(my - 1) * mw + mx - 1])
+    };
+    [a, b, c]
+}
+
+/// The decoder's motion vector prediction (spec 8.4.1.3).
+fn predicted_vector(n: [Neighbour; 3]) -> Vector {
+    let [a, b, c] = n;
+    if b.is_none() && c.is_none() && a.is_some() {
+        return a.flatten().unwrap_or([0, 0]);
+    }
+    let inter: Vec<Vector> = n.iter().filter_map(|v| v.flatten()).collect();
+    if inter.len() == 1 {
+        return inter[0];
+    }
+    std::array::from_fn(|k| {
+        let mut v = [a, b, c].map(|v| v.flatten().map_or(0, |m| m[k]));
+        v.sort_unstable();
+        v[1]
+    })
+}
+
+/// The vector a skipped macroblock moves by (spec 8.4.1.1).
+fn skip_vector(n: [Neighbour; 3]) -> Vector {
+    let still = |v: Neighbour| v.map_or(true, |m| m == Some([0, 0]));
+    if still(n[0]) || still(n[1]) {
+        [0, 0]
+    } else {
+        predicted_vector(n)
+    }
+}
+
+/// Predictions of all three planes for one macroblock moved by `v`.
+fn inter_prediction(reference: &[Vec<u8>; 3], width: usize, mx: usize, my: usize, v: Vector) -> (Vec<i32>, [Vec<i32>; 2]) {
+    let luma = motion_block(&reference[0], width, mx * 16, my * 16, 16, v, 1);
+    let chroma = [1, 2].map(|k| motion_block(&reference[k], width / 2, mx * 8, my * 8, 8, v, 2));
+    (luma, chroma)
+}
+
+/// Diamond search around the likely vectors. Returns the vector and its cost.
+fn search(p: &Plane, reference: &[u8], x: usize, y: usize, starts: &[Vector], mvp: Vector, lambda: i32) -> (Vector, i32) {
+    let cost = |v: Vector| {
+        p.cost(x, y, 16, &motion_block(reference, p.width, x, y, 16, v, 1))
+            + lambda * ((v[0] - mvp[0]).abs() + (v[1] - mvp[1]).abs())
+    };
+    let mut best = ([0, 0], cost([0, 0]));
+    for &v in starts {
+        let c = cost(v);
+        if c < best.1 {
+            best = (v, c);
+        }
+    }
+    for step in [8, 4, 2, 1] {
+        loop {
+            let centre = best.0;
+            for (dx, dy) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                let v = [(centre[0] + dx * step).clamp(-RANGE, RANGE), (centre[1] + dy * step).clamp(-RANGE, RANGE)];
+                let c = cost(v);
+                if c < best.1 {
+                    best = (v, c);
+                }
+            }
+            if best.0 == centre {
+                break;
+            }
+        }
+    }
+    best
+}
+
+/// Quantised chroma of one macroblock.
+struct Chroma {
+    dc: [[i32; 4]; 2],
+    ac: [[[i32; 15]; 4]; 2],
+}
+
+impl Chroma {
+    /// Code both planes against `predictions` and store what the decoder rebuilds.
+    /// `rounding` is 3 for intra and 6 for inter blocks.
+    fn code(planes: &mut [Plane; 2], x: usize, y: usize, predictions: &[Vec<i32>; 2], qp: u32, rounding: i32) -> Self {
+        let qpc = if qp < 30 { qp } else { CHROMA_QP[(qp - 30) as usize] };
+        let (mc, shiftc) = ((qpc % 6) as usize, 15 + qpc / 6);
+        let mut out = Self { dc: [[0; 4]; 2], ac: [[[0; 15]; 4]; 2] };
+        for k in 0..2 {
+            let mut raw = [0; 4];
+            for n in 0..4 {
+                let coefficients = forward(planes[k].residual(x, y, 8, &predictions[k], n % 2, n / 2));
+                raw[n] = coefficients[0];
+                out.ac[k][n] = ac_levels(&coefficients, qpc, rounding);
+            }
+            out.dc[k] = hadamard2(raw).map(|v| quantise(v, MF[mc][0], 2 * ((1 << shiftc) / rounding), shiftc + 1));
+            let decoded = hadamard2(out.dc[k]).map(|f| ((f * 16 * V[mc][0]) << (qpc / 6)) >> 5);
+            for n in 0..4 {
+                let r = rebuild(decoded[n], &out.ac[k][n], qpc);
+                planes[k].store(x, y, 8, &predictions[k], n % 2, n / 2, r);
+            }
+        }
+        out
+    }
+
+    fn pattern(&self) -> u32 {
+        if self.ac.iter().flatten().flatten().any(|&l| l != 0) {
+            2
+        } else if self.dc.iter().flatten().any(|&l| l != 0) {
+            1
+        } else {
+            0
+        }
+    }
+
+    fn write(&self, b: &mut Bits, planes: &mut [Plane; 2], mx: usize, my: usize) {
+        let pattern = self.pattern();
+        if pattern > 0 {
+            for k in 0..2 {
+                cavlc::block(b, &self.dc[k], -1);
+            }
+        }
+        for k in 0..2 {
+            let stride = planes[k].width / 4;
+            for n in 0..4 {
+                let (gx, gy) = (mx * 2 + n % 2, my * 2 + n / 2);
+                if pattern == 2 {
+                    cavlc::block(b, &self.ac[k][n], planes[k].nc(gx, gy));
+                }
+                planes[k].counts[gy * stride + gx] = count(&self.ac[k][n]);
+            }
+        }
+    }
+}
+
+/// Position of luma block `n` in coding order.
+fn place(n: usize) -> (usize, usize) {
+    ((n & 1) | ((n >> 1) & 2), ((n >> 1) & 1) | ((n >> 2) & 2))
+}
+
 pub struct Coder {
     pub width: usize,
     pub height: usize,
@@ -291,11 +456,15 @@ pub struct Coder {
     /// The last decoded picture at full macroblock size.
     reference: Option<[Vec<u8>; 3]>,
     frame_num: u32,
+    /// The best quality rate control may return to.
+    best_qp: u32,
+    /// Wanted bytes per P picture; `None` keeps the quality fixed.
+    pub budget: Option<usize>,
 }
 
 impl Coder {
     pub fn new(width: usize, height: usize, qp: u32) -> Self {
-        Self { width, height, qp, reference: None, frame_num: 0 }
+        Self { width, height, qp, reference: None, frame_num: 0, best_qp: qp, budget: None }
     }
 
     fn macroblocks(&self) -> (usize, usize) {
@@ -387,27 +556,45 @@ impl Coder {
         b.ue(1); // no deblocking
         // Error allowed per 4x4 block before a macroblock is coded again: a quarter step per pixel.
         let limit = (4.0 * 0.625 * 2f32.powf(self.qp as f32 / 6.0)) as i32;
+        let lambda = 2f32.powf((self.qp as f32 - 12.0) / 6.0).max(1.0) as i32;
+        let mut motion: Vec<Option<Vector>> = vec![None; mw * mh];
         let mut run = 0;
         for my in 0..mh {
             for mx in 0..mw {
-                if let Some(r) = &reference {
-                    let (x, y) = (mx * 8, my * 8);
-                    if luma.unchanged(&r[0], mx * 16, my * 16, 16, limit)
-                        && chroma[0].unchanged(&r[1], x, y, 8, limit)
-                        && chroma[1].unchanged(&r[2], x, y, 8, limit)
-                    {
-                        luma.copy(&r[0], mx * 16, my * 16, 16);
-                        chroma[0].copy(&r[1], x, y, 8);
-                        chroma[1].copy(&r[2], x, y, 8);
-                        run += 1;
-                        continue;
-                    }
-                    b.ue(run);
-                    run = 0;
+                let Some(r) = &reference else {
+                    self.intra(&mut b, &mut luma, &mut chroma, mx, my, 0);
+                    continue;
+                };
+                let around = neighbours(&motion, mw, mx, my);
+                let skip = skip_vector(around);
+                let (py, pc) = inter_prediction(r, mw * 16, mx, my, skip);
+                if luma.unchanged(&py, mx * 16, my * 16, 16, limit)
+                    && chroma[0].unchanged(&pc[0], mx * 8, my * 8, 8, limit)
+                    && chroma[1].unchanged(&pc[1], mx * 8, my * 8, 8, limit)
+                {
+                    luma.copy(&py, mx * 16, my * 16, 16);
+                    chroma[0].copy(&pc[0], mx * 8, my * 8, 8);
+                    chroma[1].copy(&pc[1], mx * 8, my * 8, 8);
+                    motion[my * mw + mx] = Some(skip);
+                    run += 1;
+                    continue;
                 }
-                // Intra types are numbered after the five inter types in a P slice.
-                let first_type = if reference.is_some() { 5 } else { 0 };
-                self.macroblock(&mut b, &mut luma, &mut chroma, mx, my, first_type);
+                b.ue(run);
+                run = 0;
+                let mvp = predicted_vector(around);
+                let mut starts = vec![mvp, skip];
+                starts.extend(around.iter().filter_map(|v| v.flatten()));
+                let (v, inter_cost) = search(&luma, &r[0], mx * 16, my * 16, &starts, mvp, lambda);
+                let (_, intra) = predict_luma(&luma, mx * 16, my * 16);
+                if luma.cost(mx * 16, my * 16, 16, &intra) + 8 * lambda < inter_cost {
+                    // Intra types are numbered after the five inter types in a P slice.
+                    self.intra(&mut b, &mut luma, &mut chroma, mx, my, 5);
+                } else {
+                    motion[my * mw + mx] = Some(v);
+                    let prediction = inter_prediction(r, mw * 16, mx, my, v);
+                    let mvd = [v[0] - mvp[0], v[1] - mvp[1]];
+                    self.inter(&mut b, &mut luma, &mut chroma, mx, my, prediction, mvd);
+                }
             }
         }
         if run > 0 {
@@ -421,10 +608,76 @@ impl Coder {
         let header = if reference.is_some() { 0x41 } else { 0x65 };
         let [u, v] = chroma;
         self.reference = Some([luma.decoded, u.decoded, v.decoded]);
-        (b.into_nal(header), decoded)
+        let nal = b.into_nal(header);
+        if let (Some(budget), true) = (self.budget, header == 0x41) {
+            if nal.len() * 4 > budget * 5 {
+                self.qp = (self.qp + 1).min(51);
+            } else if nal.len() * 4 < budget * 3 {
+                self.qp = self.qp.saturating_sub(1).max(self.best_qp);
+            }
+        }
+        (nal, decoded)
     }
 
-    fn macroblock(
+    /// P_L0_16x16: one motion vector and the residual that is left.
+    #[allow(clippy::too_many_arguments)]
+    fn inter(
+        &self,
+        b: &mut Bits,
+        luma: &mut Plane,
+        chroma: &mut [Plane; 2],
+        mx: usize,
+        my: usize,
+        prediction: (Vec<i32>, [Vec<i32>; 2]),
+        mvd: Vector,
+    ) {
+        let qp = self.qp;
+        let (x, y) = (mx * 16, my * 16);
+        let (m, shift) = ((qp % 6) as usize, 15 + qp / 6);
+        let mut levels = [[0i32; 16]; 16]; // coding order, scan order inside
+        for n in 0..16 {
+            let (bx, by) = place(n);
+            let w = forward(luma.residual(x, y, 16, &prediction.0, bx, by));
+            levels[n] = std::array::from_fn(|k| {
+                let i = ZIGZAG[k];
+                quantise(w[i], MF[m][class(i)], (1 << shift) / 6, shift)
+            });
+            let mut d = [0; 16];
+            for (k, &level) in levels[n].iter().enumerate() {
+                let i = ZIGZAG[k];
+                d[i] = (level * V[m][class(i)]) << (qp / 6);
+            }
+            luma.store(x, y, 16, &prediction.0, bx, by, inverse(d));
+        }
+        let coded = Chroma::code(chroma, mx * 8, my * 8, &prediction.1, qp, 6);
+        let mut pattern = coded.pattern() * 16;
+        for n in 0..16 {
+            if levels[n].iter().any(|&l| l != 0) {
+                pattern |= 1 << (n / 4);
+            }
+        }
+
+        b.ue(0); // P_L0_16x16; the only reference needs no index
+        b.se(mvd[0] * 4); // in quarter pixels
+        b.se(mvd[1] * 4);
+        b.ue(INTER_CBP.iter().position(|&c| c == pattern).expect("every pattern is listed") as u32);
+        if pattern == 0 {
+            return;
+        }
+        b.se(0); // qp delta
+        let stride = luma.width / 4;
+        for n in 0..16 {
+            let (bx, by) = place(n);
+            let (gx, gy) = (mx * 4 + bx, my * 4 + by);
+            if pattern & (1 << (n / 4)) != 0 {
+                cavlc::block(b, &levels[n], luma.nc(gx, gy));
+            }
+            luma.counts[gy * stride + gx] = count(&levels[n]);
+        }
+        coded.write(b, chroma, mx, my);
+    }
+
+    fn intra(
         &self,
         b: &mut Bits,
         luma: &mut Plane,
@@ -436,16 +689,13 @@ impl Coder {
         let qp = self.qp;
         let (x, y) = (mx * 16, my * 16);
         let (mode, prediction) = predict_luma(luma, x, y);
-        // Position of luma block `n` in coding order.
-        let place = |n: usize| ((n & 1) | ((n >> 1) & 2), ((n >> 1) & 1) | ((n >> 2) & 2));
-
         let mut ac = [[0i32; 15]; 16];
         let mut dc = [0i32; 16]; // raster order of the blocks
         for n in 0..16 {
             let (bx, by) = place(n);
             let coefficients = forward(luma.residual(x, y, 16, &prediction, bx, by));
             dc[by * 4 + bx] = coefficients[0];
-            ac[n] = ac_levels(&coefficients, qp);
+            ac[n] = ac_levels(&coefficients, qp, 3);
         }
         let (m, shift) = ((qp % 6) as usize, 15 + qp / 6);
         let dc_levels = hadamard(dc).map(|v| quantise(v / 2, MF[m][0], 2 * ((1 << shift) / 3), shift + 1));
@@ -478,33 +728,9 @@ impl Coder {
             }
         }
         let (_, chroma_mode, predictions) = best.expect("DC prediction always exists");
-        let qpc = if qp < 30 { qp } else { CHROMA_QP[(qp - 30) as usize] };
-        let (mc, shiftc) = ((qpc % 6) as usize, 15 + qpc / 6);
-        let mut c_dc = [[0i32; 4]; 2];
-        let mut c_ac = [[[0i32; 15]; 4]; 2];
-        for k in 0..2 {
-            let mut raw = [0; 4];
-            for n in 0..4 {
-                let coefficients = forward(chroma[k].residual(cx, cy, 8, &predictions[k], n % 2, n / 2));
-                raw[n] = coefficients[0];
-                c_ac[k][n] = ac_levels(&coefficients, qpc);
-            }
-            c_dc[k] = hadamard2(raw).map(|v| quantise(v, MF[mc][0], 2 * ((1 << shiftc) / 3), shiftc + 1));
-            let decoded = hadamard2(c_dc[k]).map(|f| ((f * 16 * V[mc][0]) << (qpc / 6)) >> 5);
-            for n in 0..4 {
-                let r = rebuild(decoded[n], &c_ac[k][n], qpc);
-                chroma[k].store(cx, cy, 8, &predictions[k], n % 2, n / 2, r);
-            }
-        }
-        let cbp = if c_ac.iter().flatten().flatten().any(|&l| l != 0) {
-            2
-        } else if c_dc.iter().flatten().any(|&l| l != 0) {
-            1
-        } else {
-            0
-        };
+        let coded = Chroma::code(chroma, cx, cy, &predictions, qp, 3);
 
-        b.ue(first_type + 1 + mode + 4 * cbp + if luma_coded { 12 } else { 0 });
+        b.ue(first_type + 1 + mode + 4 * coded.pattern() + if luma_coded { 12 } else { 0 });
         b.ue(chroma_mode);
         b.se(0); // qp delta
         let scan: [i32; 16] = std::array::from_fn(|i| dc_levels[ZIGZAG[i]]);
@@ -518,20 +744,6 @@ impl Coder {
             }
             luma.counts[gy * stride + gx] = count(&ac[n]);
         }
-        if cbp > 0 {
-            for k in 0..2 {
-                cavlc::block(b, &c_dc[k], -1);
-            }
-        }
-        for k in 0..2 {
-            let stride = chroma[k].width / 4;
-            for n in 0..4 {
-                let (gx, gy) = (mx * 2 + n % 2, my * 2 + n / 2);
-                if cbp == 2 {
-                    cavlc::block(b, &c_ac[k][n], chroma[k].nc(gx, gy));
-                }
-                chroma[k].counts[gy * stride + gx] = count(&c_ac[k][n]);
-            }
-        }
+        coded.write(b, chroma, mx, my);
     }
 }

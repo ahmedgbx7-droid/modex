@@ -45,6 +45,7 @@ jobs:
           cargo run --release -p engine-video --bin render-scene -- target/export.glb target/export.png --size 640x360 --spp 64
       - name: Animate the studio scene
         run: cargo run --release -p engine-video --bin render-scene -- examples/scenes/studio.scene target/studio.mp4 --size 640x360 --spp 32
+      - run: ls -l target/studio.mp4
       - run: cargo run --release -p engine-video --example conformance -- target/conformance
       - name: A reference decoder shows the same pictures
         run: |

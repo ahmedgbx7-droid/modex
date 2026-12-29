@@ -1,4 +1,4 @@
-//! H.264 (constrained baseline, intra key frames and skip-based P frames) in MP4, with no external libraries.
+//! H.264 (constrained baseline, intra key frames and motion compensated P frames) in MP4, with no external libraries.
 mod bits;
 mod cavlc;
 mod h264;
@@ -45,6 +45,12 @@ impl Encoder {
         sample.extend(slice);
         self.samples.push(sample);
         Ok(decoded)
+    }
+
+    /// Aim for about `kbps` in P frames by lowering quality when needed. Quality never
+    /// goes above the `qp` given to `new`; key frames use the current quality.
+    pub fn set_bitrate(&mut self, kbps: u32) {
+        self.coder.budget = Some((kbps as usize * 125 / self.fps as usize).max(1));
     }
 
     /// Interleaved 48 kHz stereo samples, played from the first frame.
@@ -122,6 +128,37 @@ mod tests {
         }
         assert_ne!(first, again);
         assert!(e.samples[2].len() < 16, "{}", e.samples[2].len());
+    }
+
+    /// Blocky noise that moves `shift` pixels to the right.
+    fn panned(shift: usize) -> Vec<u8> {
+        let tiles = noise(64 * 64);
+        (0..96 * 64).flat_map(|i| [tiles[(i / 96 / 4) * 64 + (i % 96 + 200 - shift) / 4]; 3]).collect()
+    }
+
+    #[test]
+    fn motion_is_found() {
+        let mut e = Encoder::new(96, 64, 24, 26).unwrap();
+        e.add_frame(&panned(0)).unwrap();
+        e.add_frame(&panned(3)).unwrap();
+        let (key, moved) = (e.samples[0].len(), e.samples[1].len());
+        assert!(moved * 3 < key, "{moved} against {key}");
+    }
+
+    #[test]
+    fn a_bit_rate_shrinks_the_file() {
+        let size = |kbps: Option<u32>| {
+            let mut e = Encoder::new(64, 48, 24, 20).unwrap();
+            if let Some(k) = kbps {
+                e.set_bitrate(k);
+            }
+            for _ in 0..24 {
+                e.add_frame(&noise(64 * 48 * 3)).unwrap();
+                e.add_frame(&[90; 64 * 48 * 3]).unwrap();
+            }
+            e.finish().unwrap().len()
+        };
+        assert!(size(Some(50)) < size(None) * 3 / 4);
     }
 
     #[test]
