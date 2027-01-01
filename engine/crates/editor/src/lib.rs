@@ -4,14 +4,15 @@
 
 use engine_core::{cross, Vec3};
 use engine_platform::{TouchEvent, TouchPoint};
-use engine_scene::{Channel, Kind, Scene};
-use std::path::Path;
+use engine_scene::{Channel, Emitter, Kind, Object, Scene};
+use std::path::{Path, PathBuf};
 
 /// Vertical field of view of the viewport, shared by drawing and picking.
 pub const FOV_Y: f32 = 32.0 * core::f32::consts::PI / 180.0;
 
 /// A finger that travels further than this many pixels is a drag, not a tap.
 const TAP_SLOP: f32 = 12.0;
+const HISTORY_LIMIT: usize = 50;
 
 /// What dragging the selected object does.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -76,6 +77,12 @@ struct TouchSlot {
     grab: bool,
 }
 
+#[derive(Clone, Debug)]
+struct Snapshot {
+    scene: Scene,
+    selected: Option<usize>,
+}
+
 #[derive(Debug)]
 pub struct Editor {
     pub scene: Scene,
@@ -85,16 +92,97 @@ pub struct Editor {
     viewport: (f32, f32),
     pub tool: Tool,
     slots: [Option<TouchSlot>; 2],
+    folder: Option<PathBuf>,
+    history: Vec<Snapshot>,
+    cursor: usize,
+    gesture_active: bool,
+    gesture_edited: bool,
 }
 
 impl Editor {
     pub fn open(text: &str, folder: Option<&Path>) -> Result<Self, String> {
-        Ok(Self { scene: Scene::parse_in(text, folder)?, camera: OrbitCamera::default(), selected: None, dirty: false, viewport: (0.0, 0.0), tool: Tool::Move, slots: [None, None] })
+        let scene = Scene::parse_in(text, folder)?;
+        let folder = folder.map(Path::to_path_buf);
+        let history = vec![Snapshot { scene: scene.clone(), selected: None }];
+        Ok(Self {
+            scene,
+            camera: OrbitCamera::default(),
+            selected: None,
+            dirty: false,
+            viewport: (0.0, 0.0),
+            tool: Tool::Move,
+            slots: [None, None],
+            folder,
+            history,
+            cursor: 0,
+            gesture_active: false,
+            gesture_edited: false,
+        })
     }
 
     pub fn save_text(&mut self) -> String {
         self.dirty = false;
         self.scene.to_text()
+    }
+
+    pub fn can_undo(&self) -> bool {
+        self.cursor > 0
+    }
+
+    pub fn can_redo(&self) -> bool {
+        self.cursor + 1 < self.history.len()
+    }
+
+    pub fn undo(&mut self) -> bool {
+        self.finish_gesture_edit();
+        if self.cursor == 0 {
+            return false;
+        }
+        self.cursor -= 1;
+        let snapshot = self.history[self.cursor].clone();
+        self.restore(snapshot);
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        self.finish_gesture_edit();
+        if !self.can_redo() {
+            return false;
+        }
+        self.cursor += 1;
+        let snapshot = self.history[self.cursor].clone();
+        self.restore(snapshot);
+        true
+    }
+
+    fn snapshot(&self) -> Snapshot {
+        Snapshot { scene: self.scene.clone(), selected: self.selected }
+    }
+
+    fn restore(&mut self, snapshot: Snapshot) {
+        self.scene = snapshot.scene;
+        self.selected = snapshot.selected;
+        self.dirty = true;
+        self.slots = [None, None];
+        self.gesture_active = false;
+        self.gesture_edited = false;
+    }
+
+    fn record_edit(&mut self) {
+        self.history.truncate(self.cursor + 1);
+        self.history.push(self.snapshot());
+        if self.history.len() > HISTORY_LIMIT {
+            let excess = self.history.len() - HISTORY_LIMIT;
+            self.history.drain(..excess);
+        }
+        self.cursor = self.history.len() - 1;
+    }
+
+    fn finish_gesture_edit(&mut self) {
+        if self.gesture_edited {
+            self.record_edit();
+            self.gesture_edited = false;
+        }
     }
 
     /// Size of the drawing surface in the same pixels as touch points.
@@ -213,22 +301,160 @@ impl Editor {
         })
     }
 
-    fn edit_selected(&mut self, edit: impl FnOnce(&mut engine_scene::Object)) -> bool {
+    fn edit_selected(&mut self, edit: impl FnOnce(&mut Object)) -> bool {
         let Some(index) = self.selected else { return false };
+        let Some(object) = self.scene.objects.get(index) else { return false };
+        if matches!(&object.kind, Kind::Camera { .. } | Kind::Light { .. }) { return false; }
+        let before = (object.position, object.rotation, object.scale);
         let Some(object) = self.scene.objects.get_mut(index) else { return false };
-        if matches!(object.kind, Kind::Camera { .. } | Kind::Light { .. }) { return false }
         edit(object);
+        let object = &self.scene.objects[index];
+        if before == (object.position, object.rotation, object.scale) {
+            return false;
+        }
+        if self.gesture_active {
+            self.gesture_edited = true;
+        } else {
+            self.record_edit();
+        }
         self.dirty = true;
         true
+    }
+
+    pub fn add_object(&mut self, object: Object) -> Result<usize, String> {
+        self.insert_object(object, Vec::new())
+    }
+
+    fn insert_object(&mut self, object: Object, emitters: Vec<Emitter>) -> Result<usize, String> {
+        let index = self.scene.objects.len();
+        self.validate_new_object(&object, index)?;
+        self.finish_gesture_edit();
+        self.scene.objects.push(object);
+        for mut emitter in emitters {
+            emitter.object = index;
+            self.scene.emitters.push(emitter);
+        }
+        self.selected = None;
+        self.select(Some(index));
+        self.record_edit();
+        self.dirty = true;
+        Ok(index)
+    }
+
+    fn validate_new_object(&self, object: &Object, index: usize) -> Result<(), String> {
+        if object.name.is_empty() || object.name.chars().any(|c| c.is_whitespace() || c == '#') {
+            return Err("object name must be non-empty and contain no whitespace or #".into());
+        }
+        if self.scene.objects.iter().any(|existing| existing.name.as_str() == object.name.as_str()) {
+            return Err("duplicate object name".into());
+        }
+        if object.parent.map_or(false, |parent| parent >= index) {
+            return Err("parent must refer to an earlier object".into());
+        }
+        if let Kind::Mesh { material, .. } = &object.kind {
+            if *material >= self.scene.materials.len() {
+                return Err("material index out of range".into());
+            }
+        }
+        let mut object = object.clone();
+        object.parent = None;
+        let mut scene = Scene::default();
+        scene.materials = self
+            .scene
+            .materials
+            .iter()
+            .map(|material| engine_scene::Material {
+                name: material.name.clone(),
+                colour: Vec3::ZERO,
+                shading: engine_scene::Shading::Diffuse,
+                texture: None,
+            })
+            .collect();
+        scene.objects.push(object);
+        let text = scene.to_text();
+        Scene::parse_in(&text, self.folder.as_deref())
+            .map(|_| ())
+            .map_err(|error| format!("invalid object: {error}"))
+    }
+
+    /// Delete the selected object and its descendants. Emitters on removed
+    /// objects are removed, and remaining object and emitter indices are adjusted.
+    pub fn delete_selected(&mut self) -> bool {
+        let Some(index) = self.selected else { return false };
+        if index >= self.scene.objects.len()
+            || matches!(&self.scene.objects[index].kind, Kind::Camera { .. } | Kind::Light { .. })
+        {
+            return false;
+        }
+        self.finish_gesture_edit();
+        let mut removed = vec![false; self.scene.objects.len()];
+        removed[index] = true;
+        for (i, object) in self.scene.objects.iter().enumerate() {
+            if object.parent.map_or(false, |parent| removed[parent]) {
+                removed[i] = true;
+            }
+        }
+        let mut index_map = vec![None; self.scene.objects.len()];
+        let mut objects = Vec::new();
+        for (old_index, mut object) in self.scene.objects.drain(..).enumerate() {
+            if removed[old_index] {
+                continue;
+            }
+            object.parent = object.parent.and_then(|parent| index_map[parent]);
+            index_map[old_index] = Some(objects.len());
+            objects.push(object);
+        }
+        self.scene.objects = objects;
+        let mut emitters = Vec::new();
+        for emitter in self.scene.emitters.drain(..) {
+            if let Some(new_index) = index_map[emitter.object] {
+                let mut emitter = emitter;
+                emitter.object = new_index;
+                emitters.push(emitter);
+            }
+        }
+        self.scene.emitters = emitters;
+        self.selected = None;
+        self.record_edit();
+        self.dirty = true;
+        true
+    }
+
+    /// Duplicate the selected object and its emitters with a unique valid name.
+    pub fn duplicate_selected(&mut self) -> Option<usize> {
+        let index = self.selected?;
+        let mut object = self.scene.objects.get(index)?.clone();
+        if matches!(&object.kind, Kind::Camera { .. } | Kind::Light { .. }) {
+            return None;
+        }
+        let emitters = self.scene.emitters.iter().filter(|emitter| emitter.object == index).copied().collect();
+        object.name = self.unique_name(&format!("{}_copy", &object.name));
+        self.insert_object(object, emitters).ok()
+    }
+
+    fn unique_name(&self, base: &str) -> String {
+        let mut candidate = base.to_string();
+        let mut suffix = 2;
+        while self.scene.objects.iter().any(|object| object.name.as_str() == candidate.as_str()) {
+            candidate = format!("{base}{suffix}");
+            suffix += 1;
+        }
+        candidate
     }
 
     pub fn touch(&mut self, event: TouchEvent) {
         match event {
             // A finger on the toolbar only picks the tool.
-            TouchEvent::Down(point) => match self.tool_at(point.x, point.y) {
-                Some(tool) => self.tool = tool,
-                None => self.put(point),
-            },
+            TouchEvent::Down(point) => {
+                if self.slots.iter().all(Option::is_none) {
+                    self.gesture_active = true;
+                    self.gesture_edited = false;
+                }
+                match self.tool_at(point.x, point.y) {
+                    Some(tool) => self.tool = tool,
+                    None => self.put(point),
+                }
+            }
             TouchEvent::Move(point) => {
                 if !self.slots.iter().flatten().any(|s| s.point.id == point.id) {
                     return;
@@ -250,8 +476,18 @@ impl Editor {
                     self.select(picked);
                 }
                 self.slots.iter_mut().for_each(|slot| if slot.map_or(false, |s| s.point.id == point.id) { *slot = None });
+                if self.slots.iter().all(Option::is_none) {
+                    self.finish_gesture_edit();
+                    self.gesture_active = false;
+                    self.gesture_edited = false;
+                }
             }
-            TouchEvent::Cancel => self.slots = [None, None],
+            TouchEvent::Cancel => {
+                self.finish_gesture_edit();
+                self.slots = [None, None];
+                self.gesture_active = false;
+                self.gesture_edited = false;
+            }
         }
     }
 
