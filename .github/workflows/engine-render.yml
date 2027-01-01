@@ -27,6 +27,16 @@ jobs:
           cargo build --release -p engine-render --example scene
           ENGINE_EGL_SURFACELESS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./target/release/examples/scene examples/scenes/perfume-table.scene scene.ppm 640 360
           test -s scene.ppm
+      - name: Objects stay visible behind glass
+        run: |
+          cargo build --release -p engine-render --example glass_check
+          ENGINE_EGL_SURFACELESS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./target/release/examples/glass_check examples/scenes/glass-behind.scene glass.ppm
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: glass-behind-ppm
+          path: engine/glass.ppm
+          if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
           name: scene-mesa-ppm
