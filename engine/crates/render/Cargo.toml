@@ -9,3 +9,4 @@ engine-assets.workspace = true
 engine-scene.workspace = true
 [dev-dependencies]
 engine-assets = { path = "../assets" }
+engine-pathtrace = { path = "../pathtrace" }

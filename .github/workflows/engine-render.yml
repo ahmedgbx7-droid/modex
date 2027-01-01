@@ -30,12 +30,12 @@ jobs:
       - name: Objects stay visible behind glass
         run: |
           cargo build --release -p engine-render --example glass_check
-          ENGINE_EGL_SURFACELESS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./target/release/examples/glass_check examples/scenes/glass-behind.scene glass.ppm
+          ENGINE_EGL_SURFACELESS=1 LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe ./target/release/examples/glass_check examples/scenes/glass-behind.scene glass.png
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: glass-behind-ppm
-          path: engine/glass.ppm
+          name: glass-behind-png
+          path: engine/glass.png
           if-no-files-found: error
       - uses: actions/upload-artifact@v4
         with:
