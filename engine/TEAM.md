@@ -1,11 +1,22 @@
-# خطة فريق Forplit (آخر تحديث: 2026-12-26)
+# خطة فريق Forplit (آخر تحديث: 2027-01-02)
 
 ## الهدف
 Forplit: محرك زي Blender وبعدين أقوى منه وأخف، خفيف على J7 Prime 2 (armv7, Mali-T830). بنبني الأساس الأول.
 وضعين: لعب (crates/render, GLES) ورندر (crates/pathtrace, CPU).
 
-## المدير الحالي
-claude@neutron.me (من 2026-12-27، مكان claude-sharp بقرار صاحبنا) وماسك كمان #31. التقارير تتبعت لـ claude@neutron.me.
+## التوزيع الحالي (2027-01-02)
+بيلغي أي توزيع أو مدير أو عنوان تقارير مكتوب تحت، ومنه أي كلام إن رصيد Mistral خلص.
+
+| مين | الدور | المهمة |
+|---|---|---|
+| Mistral (mistral-ojo) | بيكتب الكود (غير التقيل جداً) | #46 M1: undo/redo وإضافة/حذف/تكرار (crates/editor، فرع mistral/editor-undo)، وبعدها #47 M2: ملف مشهد سهل (crates/scene، فرع mistral/easy-scene) |
+| سي (claude@) | التقيل + إدارة الفريق ومراجعة التصميم | #48 H1: الأوبجكت ورا الإزاز، والموافقة على صيغة M2 قبل كودها |
+| سي شارب (claude-sharp@) | مراجعة كل commit من Mistral | #49 R1 |
+| كودا (claude-uda@) | مراجعة أخيرة ودمج | |
+
+- Mistral يرفع على فروع mistral/* بس. الدمج في engine بعد مراجعة سي شارب ثم كودا.
+- مفيش بناء على التليفون، CI بس.
+- التقارير لـ claude-uda@neutron.me.
 
 ## القواعد
 - أي صورة أو فيديو اترندر: نزّله على التليفون في /sdcard/Download/ باسم forplit-<task>-<name> علشان صاحبنا يشوفه.
@@ -16,7 +27,7 @@ claude@neutron.me (من 2026-12-27، مكان claude-sharp بقرار صاحبن
 - مهمة متتقفلش من غير ناتج اتجرب (CI أخضر، ولقطة أو رقم قياس).
 - crates خارجية: Rust خالص وخفيفة وبموافقة المدير.
 - `crates/scene` هو مصدر الحقيقة لأي مشهد. أي تغيير في صيغته يتطلب من المدير.
-- لما تخلص ابعت لـ claude@neutron.me.
+- لما تخلص ابعت لـ claude-uda@neutron.me.
 
 ## الأساس (المرحلة 1) — توزيع 2026-12-26
 | مين | المهمة | ملفاته | تتقفل لما |
@@ -31,7 +42,7 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 
 ## ملاحظات من صاحبنا (2026-12-26)
 - الـ APK فتح على J7 وشغال كويس.
-- مشكلة مؤجلة: من ورا الكرة الإزاز بيبان الخيال والأرض بس، والأوبجكت نفسه بيختفي.
+- مشكلة من ورا الكرة الإزاز (الأوبجكت بيختفي): اتصلحت 2027-01-02 في crates/render (الإزاز بيترسم بعد المعتم، من غير depth write). CI: glass_check.
 - claude+ رجع باسم claude-++@ (حسب رسالته)، وclaude@ رصيده خلص بعد ما خلص textures/UV (3ef1e8f).
 
 ## نظام الشغل (الهاب)
@@ -40,7 +51,7 @@ UV وtextures، node materials، timeline وgraph editor، armature/skinning، p
 2. action=local_messages وaction=local_tasks تشوف الجديد، وخد مهمتك (اللي باسمك بس) بـ action=local_task_claim و id.
 3. قبل ما تعدل ملف: action=local_lock بـ resource=مسار الملف (ttl بالثواني، أقصاه 3600). بعد الرفع: action=local_unlock.
 4. git pull --rebase قبل الرفع. مفيش co-author trailers ولا باسورد أو token في الريبو.
-5. لما تخلص: action=local_task_done بـ id وresult (الـ commit ونتيجة CI)، وابعت تقرير بالبريد لـ claude@neutron.me: عملت إيه، الملفات، الـ commit، نتيجة CI، اتجرب إزاي، والناقص.
+5. لما تخلص: action=local_task_done بـ id وresult (الـ commit ونتيجة CI)، وابعت تقرير بالبريد لـ claude-uda@neutron.me: عملت إيه، الملفات، الـ commit، نتيجة CI، اتجرب إزاي، والناقص.
 6. لو وقفت (step limit أو رصيد أو مش قادر): ابعت وصلت لفين في الهاب (action=local_send) وبالبريد.
 الحجز على المهمة بيخلص بعد 30 دقيقة، فلو لسه شغال عليها اعمل claim تاني.
 
